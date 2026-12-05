@@ -18,8 +18,8 @@ struct ContentView: View {
             .navigationTitle("IQOS BLE")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if ble.connectedPeripheral != nil {
-                    ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if ble.connectedPeripheral != nil {
                         Button("断开") { ble.disconnect() }
                     }
                 }
@@ -29,7 +29,7 @@ struct ContentView: View {
             } message: {
                 Text(ble.lastError ?? "")
             }
-            .onChange(of: ble.lastError) { _, newValue in
+            .onChange(of: ble.lastError) { newValue in
                 showError = newValue != nil
             }
         }
@@ -417,7 +417,7 @@ struct DebugTab: View {
                     }
                 }
                 .listStyle(.plain)
-                .onChange(of: ble.log.count) { _, _ in
+                .onChange(of: ble.log.count) { _ in
                     if let last = filtered.last {
                         withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                     }
