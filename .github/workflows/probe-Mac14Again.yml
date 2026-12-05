@@ -1,8 +1,0 @@
-name: Probe Mac14Again
-on:
-  workflow_dispatch:
-jobs:
-  probe:
-    runs-on: macos-14
-    steps:
-      - run: echo PROBE_OK

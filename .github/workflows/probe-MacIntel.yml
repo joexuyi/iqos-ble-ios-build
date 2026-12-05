@@ -1,8 +1,0 @@
-name: Probe MacIntel
-on:
-  workflow_dispatch:
-jobs:
-  probe:
-    runs-on: macos-13
-    steps:
-      - run: echo PROBE_OK
