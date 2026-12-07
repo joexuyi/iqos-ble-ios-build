@@ -393,9 +393,9 @@ struct DataTab: View {
     }
 
     /// 发一条命令并记录原始响应帧；返回 nil 表示这条失败，不影响其他项。
-    private func ask(_ command: [UInt8], note: String) async -> Data? {
+    private func ask(_ command: [UInt8], note: String, timeout: Double = 1.8) async -> Data? {
         do {
-            let frame = try await ble.request(command, note: note)
+            let frame = try await ble.request(command, note: note, timeout: timeout)
             if let parsed = SCPFrame(frame) {
                 rawFrames.append("\(note): \(parsed.hex)（\(parsed.summary)）")
             } else {
@@ -419,10 +419,10 @@ struct DataTab: View {
             return
         }
 
-        // 诊断：逐条命令，各自收集
+        // 诊断：逐条命令，各自收集（遥测要设备现取数，给足 2.5s）
         var dframes: [Data] = []
         for command in Cmd.diagnosisSequence {
-            if let f = await ask(command, note: "诊断") { dframes.append(f) }
+            if let f = await ask(command, note: "诊断", timeout: 2.5) { dframes.append(f) }
         }
         diagnostics = DiagnosticsParser.parse(dframes)
 
