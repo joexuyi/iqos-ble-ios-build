@@ -69,9 +69,6 @@ enum Cmd {
     static let loadTelemetry: [UInt8] = [0x00, 0xC9, 0x10, 0x02, 0x01, 0x01, 0x75, 0x2C]
     static let loadTimestamp: [UInt8] = [0x00, 0xC0, 0x10, 0x02, 0x00, 0x04, 0x38, 0xE2]
     static let loadBatteryVoltage: [UInt8] = [0x00, 0xC0, 0x00, 0x21, 0xE7]
-    static let diagnosisSequence: [[UInt8]] = [
-        loadTelemetry, loadTimestamp, loadTelemetry, loadBatteryVoltage,
-    ]
 
     // Brightness
     static let loadBrightness: [UInt8] = [0x00, 0xC0, 0x02, 0x23, 0xC3]
@@ -130,35 +127,64 @@ enum Cmd {
     static let loadAutoStart: [UInt8] = [0x00, 0xC9, 0x07, 0x24, 0x01, 0x00, 0x00, 0x00, 0x22]
 }
 
-// MARK: - SCP 帧（真机实测结构，CRC 逐字节验证）
+// MARK: - SCP 帧（两种帧族，均按真机字节反推并用 CRC 验证）
 
-/// 真机固件（ILUMA i ONE / v145.6.0）的实际帧格式：
+/// 设备实际使用两种帧：
 ///
-///     [0]      0x00  帧头
-///     [1]      地址  0xC0 = 机身 / 0xC9 = 转发 / 0x08 = 加热棒
-///     [2]      命令码（读类响应会多一个 0x20：0x86→0xA6，0x88→0xA8，0x90→0xB0）
-///     [3]      类型（区分同一基码下的不同功能）
-///     [4..n-2] 载荷
-///     [n-1]    CRC-8（poly 0x07，覆盖 bytes[2..n-2]）
+/// **短帧**（控制/应答，9~19 字节）
+///     [0]=00 [1]=地址 [2]=命令 [3]=类型 [4..n-2]=载荷 [n-1]=CRC8(poly 0x07, 覆盖 2..n-2)
 ///
-/// 实测样本，全部通过校验：
-///     00 08 E4 24 02 00 00 00 C2
-///     00 C0 A6 23 02 00 00 00 CF
-///     00 C0 46 23 1E 00 00 00 E1
+/// **长帧**（应用帧，遥测等大载荷）
+///     [0]=00 [1]=地址 [2]=命令 [3]=载荷长度 [4..len+3]=载荷 [末尾 2 字节]=CRC16
+///     长度关系严格成立：4 + len + 2 == 总长度；
+///     CRC16 = poly 0x755B、初值 0、小端（覆盖 2..len+3）。
+///
+/// 实测验证过的样本：
+///     短帧 00 C0 88 00 16 00 91 06 00 0A AF C0 01 14 09 02 00 06 99   CRC8 OK
+///     短帧 00 08 A4 23 02 00 00 00 9D                                 CRC8 OK
+///     长帧 00 C0 90 0A 00 04 DA 07 01 01 34 4D D9 1F 97 A3            长度 4+10+2=16，CRC16=A397→97A3
+///     长帧 00 08 B0 04 01 01 02 00 22 2A                              长度 4+4+2=10， CRC16=2A22→222A
+///
+/// 上一版只认短帧、用 CRC8 校验长帧，长帧必然校验失败被丢弃，
+/// 所以遥测 / 时间戳永远「等不到响应」。
 struct SCPFrame {
+    enum Kind { case short, application }
+
     let bytes: [UInt8]
+    let kind: Kind
 
     init?(_ data: Data) {
         let b = [UInt8](data)
         guard b.count >= 5, b[0] == 0x00 else { return nil }
-        guard SCPFrame.crc8(Array(b[2..<(b.count - 1)])) == b[b.count - 1] else { return nil }
-        bytes = b
+
+        // 短帧：尾部 1 字节 CRC8（覆盖 bytes[2..n-2]）
+        if SCPFrame.crc8(Array(b[2..<(b.count - 1)])) == b[b.count - 1] {
+            bytes = b
+            kind = .short
+            return
+        }
+
+        // 长帧：第 3 字节是载荷长度，尾部 2 字节小端 CRC16
+        if b.count >= 6, Int(b[3]) + 6 == b.count {
+            let trailer = UInt16(b[b.count - 2]) | (UInt16(b[b.count - 1]) << 8)
+            if SCPFrame.crc16(Array(b[2..<(b.count - 2)])) == trailer {
+                bytes = b
+                kind = .application
+                return
+            }
+        }
+        return nil
     }
 
     var address: UInt8 { bytes[1] }
     var command: UInt8 { bytes[2] }
-    var type: UInt8 { bytes[3] }
-    var payload: [UInt8] { Array(bytes[4..<(bytes.count - 1)]) }
+    /// 短帧里是类型；长帧里这个字节是长度，没有类型含义。
+    var type: UInt8? { kind == .application ? nil : bytes[3] }
+    var payload: [UInt8] {
+        kind == .application
+            ? Array(bytes[4..<(bytes.count - 2)])
+            : Array(bytes[4..<(bytes.count - 1)])
+    }
 
     /// 命令基码：清掉 bit7（响应标志）和 bit5（新固件偏移）。
     /// 0xA6→0x06、0xB0→0x10、0xA8→0x08、0xE6→0x46，新旧固件因此共用一个判据。
@@ -167,9 +193,15 @@ struct SCPFrame {
     var hex: String { bytes.map { String(format: "%02X", Int($0)) }.joined(separator: " ") }
 
     var summary: String {
-        String(
-            format: "cmd 0x%02X base 0x%02X type 0x%02X payload %d",
-            Int(command), Int(base), Int(type), payload.count
+        if kind == .application {
+            return String(
+                format: "应用帧 cmd 0x%02X base 0x%02X 载荷 %d",
+                Int(command), Int(base), payload.count
+            )
+        }
+        return String(
+            format: "cmd 0x%02X base 0x%02X type 0x%02X 载荷 %d",
+            Int(command), Int(base), Int(bytes[3]), payload.count
         )
     }
 
@@ -184,6 +216,18 @@ struct SCPFrame {
         return UInt8(crc)
     }
 
+    /// 长帧（应用帧）的 CRC16：poly 0x755B、初值 0、不反射、小端存放。
+    static func crc16(_ data: [UInt8]) -> UInt16 {
+        var crc: UInt32 = 0
+        for byte in data {
+            crc ^= UInt32(byte) << 8
+            for _ in 0..<8 {
+                crc = (crc & 0x8000) != 0 ? ((crc << 1) ^ 0x755B) & 0xFFFF : (crc << 1) & 0xFFFF
+            }
+        }
+        return UInt16(crc)
+    }
+
     /// 重算命令的尾校验字节。设备校验不过会静默丢帧，所以发送前兜一道，
     /// 避免命令常量里写错一个字节就整条功能失效。
     static func normalize(_ command: [UInt8]) -> [UInt8] {
@@ -194,11 +238,26 @@ struct SCPFrame {
     }
 }
 
-/// 请求 → 期望响应。读类命令的响应码与请求码不同（读亮度 0x02 → 响应 0x86 / 0xA6），
+/// 请求 → 期望响应。
+/// 读类命令的响应码与请求码不同（读亮度 0x02 → 响应 0x86 / 0xA6），
 /// 写类命令的响应码 = 请求码 | 0xA0（基码不变，如 0x46→0xE6）。
 struct ResponseKey {
-    let base: UInt8
-    let type: UInt8
+    /// 可接受的响应基码（部分功能的响应地址/命令会随固件变化，允许多个候选）。
+    let bases: [UInt8]
+    /// 期望类型；nil = 该功能的类型字节不稳定，只看基码。
+    let type: UInt8?
+
+    func matches(_ frame: SCPFrame) -> Bool {
+        guard bases.contains(frame.base) else { return false }
+        guard let type, let frameType = frame.type else { return true }
+        return frameType == type
+    }
+
+    var label: String {
+        let basesText = bases.map { String(format: "0x%02X", Int($0)) }.joined(separator: "/")
+        guard let type else { return "base \(basesText)（不校验类型）" }
+        return String(format: "base %@ type 0x%02X", basesText, Int(type))
+    }
 
     static func forCommand(_ command: [UInt8]) -> ResponseKey? {
         guard command.count >= 4 else { return nil }
@@ -207,22 +266,23 @@ struct ResponseKey {
         let type = command[3]
 
         switch (cmd, type) {
-        case (0x02, 0x23): return ResponseKey(base: 0x06, type: 0x23)   // 读亮度
+        case (0x02, 0x23): return ResponseKey(bases: [0x06], type: 0x23)      // 读亮度
         case (0x10, 0x02):
-            // 0xC9 = 遥测（抽吸数 / 使用天数），0xC0 = 使用天数
+            // 0xC9 = 遥测（长帧，类型字节是长度、不能用），0xC0 = 使用天数
             return address == 0xC9
-                ? ResponseKey(base: 0x10, type: 0x22)
-                : ResponseKey(base: 0x00, type: 0x02)
-        case (0x00, 0x00): return ResponseKey(base: 0x08, type: 0x00)   // 固件版本
-        case (0x00, 0x03): return ResponseKey(base: 0x08, type: 0x03)   // 产品号
-        case (0x00, 0x21): return ResponseKey(base: 0x08, type: 0x21)   // 电池电压
-        case (0x00, 0x23): return ResponseKey(base: 0x04, type: 0x23)   // 振动设置
-        case (0x00, 0x25): return ResponseKey(base: 0x04, type: 0x25)   // FlexBattery
-        case (0x05, 0x22): return ResponseKey(base: 0x05, type: 0x22)   // FlexPuff
-        case (0x07, 0x24): return ResponseKey(base: 0x07, type: 0x24)   // 暂停模式 / 自动启动
+                ? ResponseKey(bases: [0x10], type: nil)
+                : ResponseKey(bases: [0x00, 0x10], type: nil)
+        case (0x00, 0x00): return ResponseKey(bases: [0x08], type: 0x00)      // 固件版本
+        case (0x00, 0x03): return ResponseKey(bases: [0x08], type: 0x03)      // 产品号
+        // 电池电压：旧固件回 0x88，你这台回 0x84（实测 00 C0 84 21 E1 05 00 00 FC）
+        case (0x00, 0x21): return ResponseKey(bases: [0x08, 0x04], type: 0x21)
+        case (0x00, 0x23): return ResponseKey(bases: [0x04], type: 0x23)      // 振动设置
+        case (0x00, 0x25): return ResponseKey(bases: [0x04], type: 0x25)      // FlexBattery
+        case (0x05, 0x22): return ResponseKey(bases: [0x05], type: 0x22)      // FlexPuff
+        case (0x07, 0x24): return ResponseKey(bases: [0x07], type: 0x24)      // 暂停模式 / 自动启动
         default:
             // 写类命令只回 ACK：0x44→0xE4、0x45→0xE5、0x46→0xE6、0x47→0xE7
-            return ResponseKey(base: cmd & 0x5F, type: type)
+            return ResponseKey(bases: [cmd & 0x5F], type: type)
         }
     }
 }
@@ -267,11 +327,12 @@ enum DiagnosticsParser {
             case 0x00:
                 // 时间戳帧：载荷前两字节为使用天数（u16 LE）
                 if p.count >= 2 { result.daysUsed = le16(p, 0) }
-            case 0x08:
+            case 0x08, 0x04:
+                // 电池电压：本机回 0x84 0x21（实测 00 C0 84 21 E1 05 00 00 FC）
                 parseHolderFrame(frame, into: &result)
             default:
                 // 基码本身也可能随固件漂移：带 01 01 标记的长帧一律按遥测解析
-                if p.count >= 18, findPair(p, 0x01, 0x01) != nil {
+                if p.count >= 8, findPair(p, 0x01, 0x01) != nil {
                     parseTelemetry(frame, into: &result)
                 }
             }
