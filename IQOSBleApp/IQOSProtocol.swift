@@ -147,9 +147,17 @@ enum ResponseFrame {
         return nil
     }
 
+    /// Search the entire frame for the command header. Different firmware /
+    /// models place the channel byte at a different offset, so a fixed position
+    /// check drops valid responses. Sliding-window match handles all offsets.
     static func matches(_ frame: [UInt8], pattern: [UInt8]) -> Bool {
-        guard frame.count >= 2 + pattern.count else { return false }
-        return Array(frame[2..<(2 + pattern.count)]) == pattern
+        guard !pattern.isEmpty, frame.count >= pattern.count else { return false }
+        var i = 0
+        while i + pattern.count <= frame.count {
+            if Array(frame[i..<(i + pattern.count)]) == pattern { return true }
+            i += 1
+        }
+        return false
     }
 }
 
@@ -187,29 +195,35 @@ enum DiagnosticsParser {
         for bytes in frames {
             guard bytes.count >= 4 else { continue }
             let b = [UInt8](bytes)
-            switch (b[2], b[3]) {
-            case (0x90, 0x22):
-                // telemetry: marker 0x0101 at [4..5], 8-byte blocks from [6]
-                guard b.count >= 6 else { continue }
-                guard le16(b, 4) == 0x0101 else { continue }
-                let lengthByte = Int(b[3])
+            func findHeader(_ pattern: [UInt8]) -> Int? {
+                guard b.count >= pattern.count else { return nil }
+                var i = 0
+                while i + pattern.count <= b.count {
+                    if Array(b[i..<(i + pattern.count)]) == pattern { return i }
+                    i += 1
+                }
+                return nil
+            }
+            if let i = findHeader([0x90, 0x22]) {
+                // telemetry: marker 0x0101 follows the header; 8-byte blocks after
+                guard b.count >= i + 6 else { continue }
+                guard le16(b, i + 2) == 0x0101 else { continue }
+                let lengthByte = Int(b[i + 1]) // 0x22 = 34 → (34-2)/8 = 4 blocks
                 let blockCount = max(0, (lengthByte - 2) / 8)
-                guard b.count >= 6 + blockCount * 8 else { continue }
-                for i in 0..<blockCount {
-                    let o = 6 + i * 8
+                guard b.count >= i + 4 + blockCount * 8 else { continue }
+                for k in 0..<blockCount {
+                    let o = i + 4 + k * 8
                     let value = le16(b, o)
                     let tag = b[o + 7]
                     if tag == 0x8E { result.totalPuffs = value }
                     if tag == 0x17 { result.daysUsed = value }
                 }
-            case (0x80, 0x02):
-                guard b.count >= 6 else { continue }
-                result.daysUsed = le16(b, 4)
-            case (0x88, 0x21):
-                guard b.count >= 7 else { continue }
-                result.batteryVoltage = Float(le16(b, 5)) / 1000.0
-            default:
-                break
+            } else if let i = findHeader([0x80, 0x02]) {
+                guard b.count >= i + 6 else { continue }
+                result.daysUsed = le16(b, i + 2)
+            } else if let i = findHeader([0x88, 0x21]) {
+                guard b.count >= i + 7 else { continue }
+                result.batteryVoltage = Float(le16(b, i + 3)) / 1000.0
             }
         }
         return result
@@ -219,33 +233,45 @@ enum DiagnosticsParser {
 /// 响应帧的 bytes[2..4] 是真正的命令标识；bytes[1] 是通道字节
 /// （0xC0=stick/直连、0x08=holder、0x90=Flex），会随机型/固件变化，不能写死。
 enum SimpleParser {
+    /// Locate a command header anywhere in the frame and return its index.
+    /// Payload fields are read relative to the header, tolerant of channel-byte
+    /// offsets that vary across firmware/models.
+    private static func headerIndex(_ b: [UInt8], _ pattern: [UInt8]) -> Int? {
+        guard !pattern.isEmpty, b.count >= pattern.count else { return nil }
+        var i = 0
+        while i + pattern.count <= b.count {
+            if Array(b[i..<(i + pattern.count)]) == pattern { return i }
+            i += 1
+        }
+        return nil
+    }
+
     static func brightness(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
-        guard b.count >= 9 else { throw ParseError.tooShort("亮度帧") }
-        guard b[0] == 0x00 && b[2] == 0x86 && b[3] == 0x23 else {
+        guard let i = headerIndex(b, [0x86, 0x23]), b.count >= i + 5 else {
             throw ParseError.header("亮度帧", Array(b))
         }
-        if b[4] == 0x64 { return true }   // high
-        if b[4] == 0x1E { return false }  // low
-        throw ParseError.unknown("亮度 \(b[4])")
+        let v = b[i + 2]
+        if v == 0x64 { return true }   // high
+        if v == 0x1E { return false }  // low
+        throw ParseError.unknown("亮度 \(v)")
     }
 
     static func firmware(_ d: Data, holder: Bool) throws -> String {
         let b = [UInt8](d)
-        guard b.count >= 10 else { throw ParseError.tooShort("固件帧") }
-        guard b[0] == 0x00 && b[2] == 0x88 && b[3] == 0x00 else {
+        guard let i = headerIndex(b, [0x88, 0x00]), b.count >= i + 10 else {
             throw ParseError.header("固件帧", Array(b))
         }
-        return "v\(b[6]).\(b[7]).\(b[8]).\(b[9])"
+        return "v\(b[i+4]).\(b[i+5]).\(b[i+6]).\(b[i+7])"
     }
 
     static func productNumber(_ d: Data, holder: Bool) throws -> String {
         let b = [UInt8](d)
-        guard b.count >= 5 else { throw ParseError.tooShort("产品号帧") }
-        guard b[0] == 0x00 && b[2] == 0x88 && b[3] == 0x03 else {
+        guard let i = headerIndex(b, [0x88, 0x03]), b.count >= i + 5 else {
             throw ParseError.header("产品号帧", Array(b))
         }
-        let payload: [UInt8] = Array(b[4..<(b.count - 1)])
+        let end = b.count > 0 && b.last == 0xAA ? b.count - 1 : b.count
+        let payload: [UInt8] = Array(b[(i+2)..<end])
         return payload.map { byte in
             (byte >= 0x20 && byte < 0x7F) ? Character(UnicodeScalar(byte)) : "."
         }.map(String.init).joined()
@@ -253,48 +279,48 @@ enum SimpleParser {
 
     static func flexPuff(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
-        guard b.count >= 9 else { throw ParseError.tooShort("FlexPuff 帧") }
-        guard b[0] == 0x00 && b[2] == 0x85 && b[3] == 0x22 && b[4] == 0x03 else {
+        guard let i = headerIndex(b, [0x85, 0x22]), b.count >= i + 6 else {
             throw ParseError.header("FlexPuff 帧", Array(b))
         }
-        if b[5] == 0x01 { return true }
-        if b[5] == 0x00 { return false }
-        throw ParseError.unknown("FlexPuff \(b[5])")
+        let v = b[i + 3]
+        if v == 0x01 { return true }
+        if v == 0x00 { return false }
+        throw ParseError.unknown("FlexPuff \(v)")
     }
 
     static func autoStart(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
-        guard b.count >= 9 else { throw ParseError.tooShort("AutoStart 帧") }
-        guard b[0] == 0x00 && b[2] == 0x87 && b[3] == 0x24 && b[4] == 0x01 else {
+        guard let i = headerIndex(b, [0x87, 0x24]), b.count >= i + 6 else {
             throw ParseError.header("AutoStart 帧", Array(b))
         }
-        if b[5] == 0x01 { return true }
-        if b[5] == 0x00 { return false }
-        throw ParseError.unknown("AutoStart \(b[5])")
+        // 子类型 0x01 = autoStart, 0x02 = pauseMode；值在子类型之后
+        let v = b[i + 3]
+        if v == 0x01 { return true }
+        if v == 0x00 { return false }
+        throw ParseError.unknown("AutoStart \(v)")
     }
 
     static func flexBattery(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
-        guard b.count >= 9 else { throw ParseError.tooShort("FlexBattery 帧") }
-        guard b[0] == 0x00 && b[2] == 0x84 && b[3] == 0x25 else {
+        guard let i = headerIndex(b, [0x84, 0x25]), b.count >= i + 5 else {
             throw ParseError.header("FlexBattery 帧", Array(b))
         }
-        if b[4] == 0x01 { return true }  // eco
-        if b[4] == 0x00 { return false } // performance
-        throw ParseError.unknown("FlexBattery \(b[4])")
+        let v = b[i + 2]
+        if v == 0x01 { return true }  // eco
+        if v == 0x00 { return false } // performance
+        throw ParseError.unknown("FlexBattery \(v)")
     }
 
     static func vibration(_ d: Data) throws -> (heating: Bool, starting: Bool, puffEnd: Bool, manualEnd: Bool) {
         let b = [UInt8](d)
-        guard b.count >= 9 else { throw ParseError.tooShort("振动帧") }
-        guard b[0] == 0x00 && b[2] == 0x84 && b[3] == 0x23 else {
+        guard let i = headerIndex(b, [0x84, 0x23]), b.count >= i + 8 else {
             throw ParseError.header("振动帧", Array(b))
         }
         return (
-            heating: (b[6] & 0x01) != 0,
-            starting: (b[6] & 0x10) != 0,
-            puffEnd: (b[7] & 0x01) != 0,
-            manualEnd: (b[7] & 0x10) != 0
+            heating: (b[i+4] & 0x01) != 0,
+            starting: (b[i+4] & 0x10) != 0,
+            puffEnd: (b[i+5] & 0x01) != 0,
+            manualEnd: (b[i+5] & 0x10) != 0
         )
     }
 }
