@@ -63,8 +63,11 @@ enum DeviceModel: String, CaseIterable {
 
 enum Cmd {
     // Diagnostics
-    static let loadTelemetry: [UInt8] = [0x00, 0xC9, 0x10, 0x02, 0x01, 0x01, 0x75, 0xD6]
-    static let loadTimestamp: [UInt8] = [0x00, 0xC0, 0x10, 0x02, 0x00, 0x04, 0x38, 0xEF]
+    // 注意：尾字节是 CRC-8（poly 0x07，覆盖 bytes[2..n-2]）。Rust 上游这两条常量
+    // 的尾字节写错了（0xD6 / 0xEF），设备 CRC 校验不过会静默丢弃整条命令，
+    // 所以诊断一直超时。这里已按同一算法重算：0x2C / 0xE2。
+    static let loadTelemetry: [UInt8] = [0x00, 0xC9, 0x10, 0x02, 0x01, 0x01, 0x75, 0x2C]
+    static let loadTimestamp: [UInt8] = [0x00, 0xC0, 0x10, 0x02, 0x00, 0x04, 0x38, 0xE2]
     static let loadBatteryVoltage: [UInt8] = [0x00, 0xC0, 0x00, 0x21, 0xE7]
     static let diagnosisSequence: [[UInt8]] = [
         loadTelemetry, loadTimestamp, loadTelemetry, loadBatteryVoltage,
@@ -180,6 +183,15 @@ struct SCPFrame {
         }
         return UInt8(crc)
     }
+
+    /// 重算命令的尾校验字节。设备校验不过会静默丢帧，所以发送前兜一道，
+    /// 避免命令常量里写错一个字节就整条功能失效。
+    static func normalize(_ command: [UInt8]) -> [UInt8] {
+        guard command.count >= 5 else { return command }
+        var out = command
+        out[out.count - 1] = crc8(Array(out[2..<(out.count - 1)]))
+        return out
+    }
 }
 
 /// 请求 → 期望响应。读类命令的响应码与请求码不同（读亮度 0x02 → 响应 0x86 / 0xA6），
@@ -248,16 +260,20 @@ enum DiagnosticsParser {
         var result = DiagnosticData()
         for data in frames {
             guard let frame = SCPFrame(data) else { continue }
+            let p = frame.payload
             switch frame.base {
             case 0x10:
                 parseTelemetry(frame, into: &result)
             case 0x00:
                 // 时间戳帧：载荷前两字节为使用天数（u16 LE）
-                if frame.payload.count >= 2 { result.daysUsed = le16(frame.payload, 0) }
+                if p.count >= 2 { result.daysUsed = le16(p, 0) }
             case 0x08:
                 parseHolderFrame(frame, into: &result)
             default:
-                break
+                // 基码本身也可能随固件漂移：带 01 01 标记的长帧一律按遥测解析
+                if p.count >= 18, findPair(p, 0x01, 0x01) != nil {
+                    parseTelemetry(frame, into: &result)
+                }
             }
         }
         return result
@@ -355,8 +371,17 @@ enum SimpleParser {
         }.map(String.init).joined()
     }
 
+    /// 设备对"读设置"类命令只回统一状态码 `02 00 00 00`，不带真实取值。
+    /// 实测：自动启动、振动设置、读取亮度的应答都是这个，不能当成"关闭"来显示。
+    private static func isStatusAck(_ p: [UInt8]) -> Bool {
+        p.count == 4 && p[0] == 0x02 && p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00
+    }
+
     /// 从载荷中按优先级挑出 0/1 标志位。
     private static func flag(_ p: [UInt8], preference: [Int]) throws -> Bool {
+        if isStatusAck(p) {
+            throw ParseError.unknown("设备只回状态码 0x02，未返回该设置")
+        }
         for index in preference where index < p.count {
             if p[index] == 0x01 { return true }
             if p[index] == 0x00 { return false }
@@ -419,6 +444,9 @@ enum SimpleParser {
     static func vibration(_ d: Data) throws -> (heating: Bool, starting: Bool, puffEnd: Bool, manualEnd: Bool) {
         let f = try frame(d, expectedBase: 0x04, name: "振动帧")
         let p = f.payload
+        if isStatusAck(p) {
+            throw ParseError.unknown("设备只回状态码 0x02，未返回振动设置")
+        }
         guard p.count >= 4 else { throw ParseError.header("振动帧", f.bytes) }
         return (
             heating: (p[2] & 0x01) != 0,
