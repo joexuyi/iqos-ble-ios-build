@@ -5,10 +5,10 @@
   'use strict';
 
   var TABS = [
-    { id: 'home',   label: 'Home',    icon: 'bottom_navigation_icon_home.png' },
-    { id: 'device', label: 'Devices', icon: 'bottom_navigation_icon_devices.png' },
-    { id: 'usage',  label: 'Usage',   icon: 'bottom_navigation_icon_usage.png' },
-    { id: 'more',   label: 'More',    icon: 'bottom_navigation_icon_more.png' }
+    { id: 'home',   label: '首页', icon: 'bottom_navigation_icon_home.png' },
+    { id: 'device', label: '设备', icon: 'bottom_navigation_icon_devices.png' },
+    { id: 'usage',  label: '使用', icon: 'bottom_navigation_icon_usage.png' },
+    { id: 'more',   label: '更多', icon: 'bottom_navigation_icon_more.png' }
   ];
 
   var TAB_SCREENS = ['home', 'device', 'usage', 'more'];
@@ -120,7 +120,7 @@
       show('home', false);
     });
     $('forgotBtn').addEventListener('click', function () {
-      alert('A reset link will be sent to your email.');
+      alert('重置链接将发送至你的邮箱。');
     });
     $('logoutBtn').addEventListener('click', function () {
       authed = false;
@@ -146,7 +146,7 @@
   function renderChart() {
     var host = $('usageChart');
     if (!host) return;
-    var days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    var days = ['一', '二', '三', '四', '五', '六', '日'];
     var vals = [24, 31, 18, 42, 28, 39, 32];
     var max = Math.max.apply(null, vals);
     host.innerHTML = vals.map(function (v, i) {
@@ -164,10 +164,10 @@
 
   /* ---------- sheet ---------- */
   var SHEETS = {
-    clean: { t: 'Cleaning Mode', b: 'Use this mode periodically to clean your device.', ok: 'CLEAN' },
-    rename: { t: 'Device name', b: 'Give your IQOS a name you recognise.', ok: 'SAVE' },
-    vibration: { t: 'Smart Gestures', b: 'Control your device with simple taps and shakes.', ok: 'CONFIRM' },
-    about: { t: 'About my device', b: 'IQOS ILUMA i ONE · firmware v1.07\nSerial TKBN3714YZMG5Z', ok: 'OK' }
+    clean: { t: '清洁模式', b: '定期使用此模式清洁你的设备。', ok: '开始清洁' },
+    rename: { t: '设备名称', b: '给你的 IQOS 起一个容易记住的名字。', ok: '保存' },
+    vibration: { t: '智能手势', b: '通过轻触与晃动来控制你的设备。', ok: '确认' },
+    about: { t: '关于我的设备', b: 'IQOS ILUMA i ONE · 固件 v1.07\n序列号 TKBN3714YZMG5Z', ok: '好' }
   };
 
   function openSheet(k) {
@@ -185,8 +185,8 @@
     $('sheetCancel').addEventListener('click', closeSheet);
     $('sheetOk').addEventListener('click', function () {
       closeSheet();
-      if ($('sheetTitle').textContent === 'Cleaning Mode') {
-        setTimeout(function () { alert('Cleaning started. Please wait about 3 minutes.'); }, 120);
+      if ($('sheetTitle').textContent === '清洁模式') {
+        setTimeout(function () { alert('清洁已开始，请等待约 3 分钟。'); }, 120);
       }
     });
     $('sheet').addEventListener('click', function (e) {

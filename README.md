@@ -1,52 +1,58 @@
-# IQOS Replica — iOS 自签 IPA
+# IQOS 界面复刻版 — iOS 自签 IPA
 
-把本项目产出的**逆向解码内核**封装成 iOS App，用 GitHub Actions 云编译出无签名 IPA，
-在 Windows 侧用 Sideloadly / 爱思助手 + 自己的 Apple ID 重签安装。
+把 IQOS Connect 5.77.10 安卓安装包里的界面资源逆向出来，1:1 重建成 iOS App，
+用 GitHub Actions 云编译出无签名 IPA，在 Windows 侧用 Sideloadly / 爱思助手 +
+自己的 Apple ID 重签安装。**界面文案为简体中文。**
 
-## 打包的是什么
+## 复刻了什么
 
-来自同一任务的 Android 复刻工程（`C:/iqosbuild/replica/src/com/iqos/replica/`）：
+资源来自 `com.pmi.store.PMIAPPM06356`（IQOS Connect 5.77.10）的 base APK：
 
-| 源文件 | 移植为 | 内容 |
+| 逆向对象 | 落地为 | 说明 |
 | --- | --- | --- |
-| `ScpProtocol.java` | `scpDecode()` | 2 字节网络头 + 应用帧，CRC-8 poly 0x07 |
-| `CmdSchema.java` | `decodeSchemaFrame()` | 94 条响应 schema（21 payload / 64 header-only / 9 unresolved） |
-| `UsbCapture.java` | `decodeUsbReport()` | ILUMA i ONE 真机 14 帧，逐帧 CRC 校验 |
-| `DeviceState.java` | `applyFrame()` | 实时状态摘要 |
+| `assets/appfonts/*.ttf` | `www/assets/fonts/` | 官方 IQOS 字体（Regular / Light / Bold） |
+| `resources.arsc` 颜色表 | `style.css` 变量 | charcoal `#34303D` · turquoise `#01D3D2` · paper `#FFFDFB` |
+| 设备渲染图（代号 CORTEZ） | `www/assets/img/` | 一体机 / 烟杆 / 充电盒，白底已转透明 |
+| `copytext.json` | `www/index.html` | 全站文案，统一译为简体中文 |
+| 底部导航图标 | `www/assets/img/nav_*` | 首页 / 设备 / 使用 / 更多 |
 
-字段名在原生库里被 R8 混淆，**未恢复**，界面只显示 `f@偏移:宽度` 与小端无符号值。
+页面：启动页、语言选择、年龄确认、欢迎页、登录、首页、设备、使用情况、更多。
 
 ## 目录
 
 ```
-IQOSReplica/App.swift          WKWebView 外壳（加载 bundle 内 www/）
-IQOSReplica/Info.plist
-IQOSReplica/www/index.html     三页 UI：HOME / DIAG / NOTES
-IQOSReplica/www/app.js         解码内核（SCP + schema + USB HID）
-IQOSReplica/www/data.js        94 条 schema，由 gen_ios_data.py 生成
-IQOSReplica/www/style.css
-gen_ios_data.py                cmdmap_final.csv -> data.js
-tools/selftest.js              离线回归（CI 的 verify job 也跑这个）
+IQOSReplica/App.swift              WKWebView 外壳（加载 bundle 内 www/）
+IQOSReplica/Info.plist             CFBundleDisplayName = IQOS，语言声明 zh_CN
+IQOSReplica/www/index.html         全部页面结构与文案
+IQOSReplica/www/style.css          品牌设计令牌 + 版式（含中文兜底字体栈）
+IQOSReplica/www/app.js             路由、底部导航、图表、弹层
+IQOSReplica/www/assets/            字体 / 图片
+tools/verify.js                    界面完整性门禁（CI 的 verify job 也跑这个）
 ```
 
 ## 本地校验
 
 ```bash
-python gen_ios_data.py     # 需要 cmdmap_final.csv
-node tools/selftest.js     # 12 项检查，应输出 ALL CHECKS PASSED
+node --check IQOSReplica/www/app.js
+node tools/verify.js        # 约 40 项检查，应输出 ALL CHECKS PASSED
 ```
+
+`verify.js` 会拦住：缺文件、缺字体、图片引用悬空、页面缺失、品牌色丢失、
+导航未接线、中文文案回退成英文。
 
 ## 云编译
 
-推送到 GitHub 后自动触发（`push` 到 main 或手动 `workflow_dispatch`）：
+推到 `replica-ios` 分支即触发：
 
-1. `verify`（ubuntu）：`node --check` + 解码回归
-2. `build`（macos-15）：`xcodebuild -scheme "IQOS Replica"` → 校验 `.app/www` 内三个文件 → 打包 IPA
-3. Release `ipa-latest` 附 `IQOS-Replica.ipa`
+1. `verify`（ubuntu）：`node --check` + 界面完整性门禁
+2. `build`（macos-15）：`xcodebuild -scheme "IQOS Replica"` → 校验 `.app/www`
+   内的 index.html / app.js / style.css / 字体 / 图片 → 打包 IPA
+3. Release `replica-latest` 附 `IQOS-Replica.ipa`，不触碰旧的 `ipa-latest`
 
 下载附件必须带 `Accept: application/octet-stream`，否则拿到的是 1.6 KB 的 JSON 元数据。
 
 ## 限制
 
-iOS 沙盒无法访问 USB HID，设备也不会进入 BLE 广播，所以本包**不含**实时采集。
-实时采集在 Windows 侧 `iqos_hid_probe.py` 完成，抓到的帧直接贴进 DIAG 解码。
+iOS 沙盒无法访问 USB HID，设备也不会进入 BLE 广播，所以本包**不含**实时采集，
+设备页的电量、抽吸口数等为离线展示的样例数据。
+真机帧采集在 Windows 侧用 `iqos_hid_probe.py` 完成。

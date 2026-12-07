@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -30,35 +30,35 @@
         </svg>
       </div>
       <div class="onb-wrap">
-        <h1 class="onb-title" style="margin-top:34px">Select your language</h1>
+        <h1 class="onb-title" style="margin-top:34px">选择你的语言</h1>
         <div class="field" style="margin-top:44px">
-          <label>Language</label>
+          <label>语言</label>
           <select id="langSelect">
+            <option value="zh" selected>简体中文</option>
             <option value="en">English</option>
             <option value="it">Italiano</option>
-            <option value="ro">Română</option>
             <option value="ja">日本語</option>
           </select>
         </div>
       </div>
     </div>
-    <div class="foot"><button class="btn" data-go="age">Continue</button></div>
+    <div class="foot"><button class="btn" data-go="age">继续</button></div>
   </section>
 
   <!-- ================= AGE ================= -->
   <section class="screen" id="s-age">
     <div class="scroll">
       <div class="onb-wrap">
-        <h1 class="onb-title" style="margin-top:64px">Confirm your age</h1>
-        <p class="body muted center" style="margin-top:14px">You must be of legal age to use this product.</p>
+        <h1 class="onb-title" style="margin-top:64px">确认你的年龄</h1>
+        <p class="body muted center" style="margin-top:14px">你需要达到法定年龄才能使用本产品。</p>
         <div class="field" style="margin-top:48px">
-          <label>Year of birth</label>
+          <label>出生年份</label>
           <input id="birthYear" inputmode="numeric" maxlength="4" placeholder="YYYY">
-          <div class="err" id="ageErr">Enter a valid year of birth</div>
+          <div class="err" id="ageErr">请输入有效的出生年份</div>
         </div>
       </div>
     </div>
-    <div class="foot"><button class="btn" id="ageNext">Continue</button></div>
+    <div class="foot"><button class="btn" id="ageNext">继续</button></div>
   </section>
 
   <!-- ================= WELCOME ================= -->
@@ -66,30 +66,30 @@
     <div class="scroll">
       <div class="logo-center"><img src="assets/img/iqos_dark.png" alt="IQOS"></div>
       <div class="onb-wrap">
-        <h1 class="onb-title" style="margin-top:32px;font-size:31px">Ready to explore<br>IQOS world? Start<br>here.</h1>
+        <h1 class="onb-title" style="margin-top:32px;font-size:31px">准备好探索<br>IQOS 世界了吗？<br>从这里开始。</h1>
         <div style="margin-top:44px">
           <div class="feature">
             <div class="ficon">
               <svg viewBox="0 0 46 46" fill="none"><rect x="12" y="6" width="13" height="34" rx="6" stroke="#34303D" stroke-width="2.4"/><rect x="22" y="6" width="13" height="34" rx="6" fill="#FFFDFB" stroke="#34303D" stroke-width="2.4"/><circle cx="34" cy="31" r="7" fill="#01D3D2"/><path d="M31 31l2.2 2.2L37 29" stroke="#FFFDFB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </div>
-            <div class="ftext">Personalise your device</div>
+            <div class="ftext">个性化你的设备</div>
           </div>
           <div class="feature">
             <div class="ficon">
               <svg viewBox="0 0 46 46" fill="none"><path d="M23 8a11 11 0 0 0-6.3 20v4.2a2 2 0 0 0 2 2h8.6a2 2 0 0 0 2-2V28A11 11 0 0 0 23 8Z" stroke="#34303D" stroke-width="2.4"/><path d="M18.6 38.2h8.8M20 41.4h6" stroke="#34303D" stroke-width="2.4" stroke-linecap="round"/><path d="M23 15.4a6 6 0 0 0-4.1 10.3c.8.8 1.3 1.5 1.5 2.4h5.2c.2-.9.7-1.6 1.5-2.4A6 6 0 0 0 23 15.4Z" fill="#01D3D2"/></svg>
             </div>
-            <div class="ftext">Discover tips &amp; tutorials</div>
+            <div class="ftext">探索使用技巧与教程</div>
           </div>
           <div class="feature">
             <div class="ficon">
               <svg viewBox="0 0 46 46" fill="none"><path d="M23 13a10 10 0 0 0-10 10v7.5a5 5 0 0 0 5 5h1.4V25H23" stroke="#34303D" stroke-width="2.4" stroke-linecap="round"/><path d="M23 13a10 10 0 0 1 10 10v7.5a5 5 0 0 1-5 5h-1.4V25H23" fill="#01D3D2" stroke="#01D3D2" stroke-width="2.4" stroke-linecap="round"/><path d="M14 35.5c0 3 2.4 4.5 5 4.5" stroke="#34303D" stroke-width="2.4" stroke-linecap="round"/></svg>
             </div>
-            <div class="ftext">Get help at a tap</div>
+            <div class="ftext">一键获取帮助</div>
           </div>
         </div>
       </div>
     </div>
-    <div class="foot"><button class="btn" data-go="login">Get started</button></div>
+    <div class="foot"><button class="btn" data-go="login">开始使用</button></div>
   </section>
 
   <!-- ================= LOGIN ================= -->
@@ -97,28 +97,28 @@
     <div class="scroll">
       <div class="logo-center" style="padding-top:26px"><img src="assets/img/iqos_dark.png" alt="IQOS"></div>
       <div class="onb-wrap">
-        <p class="body center" style="margin-top:26px">Log in to enjoy the best IQOS experience and easily manage your device</p>
+        <p class="body center" style="margin-top:26px">登录以享受最佳 IQOS 体验，轻松管理你的设备</p>
         <div class="field">
-          <label>Email</label>
-          <input id="email" type="email" autocomplete="username" placeholder="Enter email address">
+          <label>电子邮箱</label>
+          <input id="email" type="email" autocomplete="username" placeholder="请输入邮箱地址">
         </div>
         <div class="field">
-          <label>Password</label>
-          <input id="password" type="password" autocomplete="current-password" placeholder="Enter password">
-          <div class="err" id="loginErr">Some of the information is incorrect.</div>
+          <label>密码</label>
+          <input id="password" type="password" autocomplete="current-password" placeholder="请输入密码">
+          <div class="err" id="loginErr">部分信息不正确，请重新输入。</div>
         </div>
         <div style="display:flex;align-items:center;gap:12px;margin-top:22px">
           <label class="switch">
             <input type="checkbox" id="keepSigned" checked>
             <span class="track"><span class="knob"></span></span>
           </label>
-          <span class="body" style="font-size:14px">Keep me signed in</span>
+          <span class="body" style="font-size:14px">保持登录状态</span>
         </div>
         <div style="margin-top:34px">
-          <button class="btn" id="loginBtn">Log in</button>
+          <button class="btn" id="loginBtn">登录</button>
         </div>
         <div class="center" style="margin-top:18px">
-          <button class="link" id="forgotBtn">Forgot password?</button>
+          <button class="link" id="forgotBtn">忘记密码？</button>
         </div>
       </div>
     </div>
@@ -144,51 +144,51 @@
             <img src="assets/img/cortez_default_image_t.png" alt="IQOS ILUMA i ONE">
           </div>
           <div class="hero-slide">
-            <img src="assets/img/cortez_holder_default_image_t.png" alt="Holder">
+            <img src="assets/img/cortez_holder_default_image_t.png" alt="烟杆">
           </div>
           <div class="hero-slide">
-            <img src="assets/img/cortez_charger_default_image_t.png" alt="Charger">
+            <img src="assets/img/cortez_charger_default_image_t.png" alt="充电盒">
           </div>
         </div>
         <div class="dots" id="heroDots"><span class="dot on"></span><span class="dot"></span><span class="dot"></span></div>
       </div>
 
       <div class="sheet">
-        <div class="caps">This week</div>
+        <div class="caps">本周</div>
         <div class="stat-line">
           <span class="stat-big" id="weekPuffs">214</span>
-          <span class="stat-unit">Puffs™</span>
+          <span class="stat-unit">口</span>
         </div>
-        <p class="tiny" style="margin-top:10px">Data last collected – today, 09:41</p>
-        <button class="link" style="margin-top:6px" data-go="usage">See details</button>
+        <p class="tiny" style="margin-top:10px">最近采集时间 – 今天 09:41</p>
+        <button class="link" style="margin-top:6px" data-go="usage">查看详情</button>
 
         <div class="tiles">
           <button class="tile" data-go="device">
             <svg class="tile-ico" viewBox="0 0 26 26" fill="none"><rect x="5" y="2" width="11" height="22" rx="4" stroke="#34303D" stroke-width="2"/><rect x="13" y="7" width="8" height="15" rx="3.4" stroke="#34303D" stroke-width="2"/></svg>
-            <span class="tile-t">My IQOS</span>
+            <span class="tile-t">我的 IQOS</span>
             <span class="tile-s">ILUMA i ONE · 82%</span>
           </button>
           <button class="tile" data-go="usage">
             <svg class="tile-ico" viewBox="0 0 26 26" fill="none"><path d="M3 21V11M9.5 21V5M16 21v-7M22.5 21V8" stroke="#34303D" stroke-width="2.6" stroke-linecap="round"/></svg>
-            <span class="tile-t">Usage</span>
-            <span class="tile-s">Weekly summary</span>
+            <span class="tile-t">使用情况</span>
+            <span class="tile-s">每周汇总</span>
           </button>
           <button class="tile" data-go="device" data-act="clean">
             <svg class="tile-ico" viewBox="0 0 26 26" fill="none"><path d="M13 3.5l7 3v6.2c0 4.4-3 8-7 9.3-4-1.3-7-4.9-7-9.3V6.5l7-3Z" stroke="#34303D" stroke-width="2"/><path d="M9.6 13.2l2.4 2.5 4.4-4.8" stroke="#01D3D2" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="tile-t">Cleaning Mode</span>
-            <span class="tile-s">Last cleaned 3 days ago</span>
+            <span class="tile-t">清洁模式</span>
+            <span class="tile-s">上次清洁：3 天前</span>
           </button>
           <button class="tile" data-go="more">
             <svg class="tile-ico" viewBox="0 0 26 26" fill="none"><circle cx="13" cy="13" r="9.4" stroke="#34303D" stroke-width="2"/><path d="M13 12.2v6" stroke="#34303D" stroke-width="2.4" stroke-linecap="round"/><circle cx="13" cy="8.4" r="1.3" fill="#34303D"/></svg>
-            <span class="tile-t">Support</span>
-            <span class="tile-s">FAQ · Contact us</span>
+            <span class="tile-t">帮助支持</span>
+            <span class="tile-s">常见问题 · 联系我们</span>
           </button>
         </div>
 
         <div style="margin-top:26px;background:var(--turquoise);border-radius:14px;padding:20px">
-          <div style="font-size:17px;font-weight:700">Find out your detailed weekly summary</div>
-          <p class="body" style="margin:8px 0 0;font-size:14px">Track how your switch is progressing, day by day.</p>
-          <button class="btn ghost" style="margin-top:16px;background:transparent;border-color:#34303D" data-go="usage">Start seeing your usage</button>
+          <div style="font-size:17px;font-weight:700">查看你的每周详细汇总</div>
+          <p class="body" style="margin:8px 0 0;font-size:14px">逐日记录你的转换进程。</p>
+          <button class="btn ghost" style="margin-top:16px;background:transparent;border-color:#34303D" data-go="usage">开始查看使用数据</button>
         </div>
       </div>
     </div>
@@ -208,40 +208,40 @@
       <div class="batt-ring">
         <div class="ring" style="--pct:82%"><i>82%</i></div>
         <div>
-          <div class="h-sect">Battery</div>
-          <div class="tiny" style="margin-top:6px">Holder charged · 6 puffs left</div>
+          <div class="h-sect">电量</div>
+          <div class="tiny" style="margin-top:6px">烟杆已充电 · 还可抽吸 6 口</div>
         </div>
       </div>
 
       <div class="rows">
         <button class="row" data-sheet="clean">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><path d="M11 3l5.6 2.4v5c0 3.5-2.4 6.4-5.6 7.4-3.2-1-5.6-3.9-5.6-7.4v-5L11 3Z" stroke="#34303D" stroke-width="1.9"/></svg>
-          <span class="row-t">Cleaning Mode</span>
-          <span class="row-v">3 days ago</span>
+          <span class="row-t">清洁模式</span>
+          <span class="row-v">3 天前</span>
           <svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
         <button class="row" data-sheet="rename">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><path d="M4 17.5L4.6 14l9.2-9.2a1.8 1.8 0 0 1 2.6 0l.8.8a1.8 1.8 0 0 1 0 2.6L8 17.4l-4 .1Z" stroke="#34303D" stroke-width="1.9" stroke-linejoin="round"/></svg>
-          <span class="row-t">Device name</span>
+          <span class="row-t">设备名称</span>
           <span class="row-v">ILUMA i ONE</span>
           <svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
         <button class="row" data-sheet="vibration">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><rect x="7" y="3" width="8" height="16" rx="2.4" stroke="#34303D" stroke-width="1.9"/><path d="M3.4 8v6M18.6 8v6" stroke="#34303D" stroke-width="1.9" stroke-linecap="round"/></svg>
-          <span class="row-t">Smart Gestures</span>
-          <span class="row-v">On</span>
+          <span class="row-t">智能手势</span>
+          <span class="row-v">已开启</span>
           <svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
         <button class="row" data-sheet="about">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><circle cx="11" cy="11" r="8.2" stroke="#34303D" stroke-width="1.9"/><path d="M11 10v5.2" stroke="#34303D" stroke-width="2" stroke-linecap="round"/><circle cx="11" cy="7.1" r="1.1" fill="#34303D"/></svg>
-          <span class="row-t">About my device</span>
+          <span class="row-t">关于我的设备</span>
           <span class="row-v">v1.07</span>
           <svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
       </div>
 
       <div style="margin-top:22px;padding:18px;background:var(--warm);border-radius:14px">
-        <div class="h-sect">Serial number</div>
+        <div class="h-sect">序列号</div>
         <div class="tiny" style="margin-top:6px;letter-spacing:.06em">TKBN3714YZMG5Z</div>
       </div>
     </div>
@@ -252,7 +252,7 @@
   <section class="screen" id="s-usage">
     <header class="appbar" style="background:var(--paper);border-bottom:1px solid var(--line)">
       <div class="appbar-row" style="height:60px">
-        <span style="font-size:17px;font-weight:700;color:var(--charcoal)">Usage</span>
+        <span style="font-size:17px;font-weight:700;color:var(--charcoal)">使用情况</span>
         <div class="appbar-right">
           <button class="icon-btn">
             <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M4 5.5h12M6.5 10h7M9 14.5h2" stroke="#34303D" stroke-width="1.9" stroke-linecap="round"/></svg>
@@ -262,12 +262,12 @@
     </header>
     <div class="scroll" style="padding-top:18px">
       <div class="usage-head">
-        <div class="caps">This week you had</div>
+        <div class="caps">本周抽吸</div>
         <div class="stat-line">
           <span class="stat-big" id="usageBig">214</span>
-          <span class="stat-unit">Puffs™</span>
+          <span class="stat-unit">口</span>
         </div>
-        <p class="tiny" style="margin-top:10px">Data last collected – today, 09:41</p>
+        <p class="tiny" style="margin-top:10px">最近采集时间 – 今天 09:41</p>
       </div>
 
       <div class="pad">
@@ -276,20 +276,20 @@
 
       <div class="pad" style="margin-top:26px">
         <div style="background:var(--warm);border-radius:14px;padding:18px">
-          <div class="h-sect">Average usage</div>
+          <div class="h-sect">平均使用量</div>
           <div class="stat-line" style="margin-top:8px">
             <span style="font-size:28px;font-weight:700">31</span>
-            <span class="stat-unit">Puffs™ / day</span>
+            <span class="stat-unit">口 / 天</span>
           </div>
-          <p class="tiny" style="margin-top:8px">Calculated over the last 3 months</p>
+          <p class="tiny" style="margin-top:8px">基于近 3 个月计算</p>
         </div>
       </div>
 
       <div class="pad" style="margin-top:22px">
         <div class="rows" style="margin-top:0">
-          <div class="row"><span class="row-t">Total this month</span><span class="row-v">864 Puffs™</span></div>
-          <div class="row"><span class="row-t">Smartcore sticks™</span><span class="row-v">96</span></div>
-          <div class="row"><span class="row-t">Average per session</span><span class="row-v">14 Puffs™</span></div>
+          <div class="row"><span class="row-t">本月累计</span><span class="row-v">864 口</span></div>
+          <div class="row"><span class="row-t">TEREA 烟棒™</span><span class="row-v">96</span></div>
+          <div class="row"><span class="row-t">平均每次</span><span class="row-v">14 口</span></div>
         </div>
       </div>
     </div>
@@ -300,20 +300,20 @@
   <section class="screen" id="s-more">
     <header class="appbar" style="background:var(--paper);border-bottom:1px solid var(--line)">
       <div class="appbar-row" style="height:60px">
-        <span style="font-size:17px;font-weight:700;color:var(--charcoal)">More</span>
+        <span style="font-size:17px;font-weight:700;color:var(--charcoal)">更多</span>
       </div>
     </header>
     <div class="scroll" style="padding-top:8px">
-      <button class="more-item"><span class="lbl">Settings</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-      <button class="more-item"><span class="lbl">Nearest store</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-      <button class="more-item"><span class="lbl">Shop online</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-      <button class="more-item"><span class="lbl">FAQ</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-      <button class="more-item"><span class="lbl">Contact us</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-      <button class="more-item"><span class="lbl">Live chat</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-      <button class="more-item"><span class="lbl">About the app</span><span class="row-v" style="font-size:13px">5.77.10</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
-      <button class="more-item"><span class="lbl">Important information</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="more-item"><span class="lbl">设置</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="more-item"><span class="lbl">最近门店</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="more-item"><span class="lbl">在线商城</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="more-item"><span class="lbl">常见问题</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="more-item"><span class="lbl">联系我们</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="more-item"><span class="lbl">在线客服</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="more-item"><span class="lbl">关于本应用</span><span class="row-v" style="font-size:13px">5.77.10</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="more-item"><span class="lbl">重要信息</span><svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg></button>
       <div style="padding:26px var(--pad) calc(var(--safe-bottom) + 20px)">
-        <button class="btn ghost" id="logoutBtn">Log out</button>
+        <button class="btn ghost" id="logoutBtn">退出登录</button>
       </div>
     </div>
     <nav class="tabbar" data-tabs></nav>
@@ -322,11 +322,11 @@
   <!-- ================= SHEET ================= -->
   <div class="sheet-modal" id="sheet" style="display:none">
     <div class="panel">
-      <div class="h-sect" id="sheetTitle">Cleaning Mode</div>
-      <p class="body muted" id="sheetBody" style="margin-top:10px">Use this mode periodically to clean your device.</p>
+      <div class="h-sect" id="sheetTitle">清洁模式</div>
+      <p class="body muted" id="sheetBody" style="margin-top:10px">定期使用此模式清洁你的设备。</p>
       <div style="margin-top:22px">
-        <button class="btn" id="sheetOk">CLEAN</button>
-        <button class="btn ghost" id="sheetCancel" style="margin-top:12px">Cancel</button>
+        <button class="btn" id="sheetOk">开始清洁</button>
+        <button class="btn ghost" id="sheetCancel" style="margin-top:12px">取消</button>
       </div>
     </div>
   </div>

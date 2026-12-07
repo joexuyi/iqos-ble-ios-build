@@ -78,13 +78,28 @@ check('four bottom tabs wired', tabCount === 4, tabCount + ' found');
 check('router targets real ids', js.indexOf("$('s-' + id)") >= 0);
 check('login gate present', js.indexOf('authed') >= 0);
 
-/* 8. copied strings must match the shipped copytext */
-[['LOGIN_DESCRIPTION_TEXT', 'Log in to enjoy the best IQOS experience'],
- ['HOME_USAGE_P4_VALUE_DESCRIPTION_TEXT', 'Puffs'],
- ['USAGE_AVERAGE_TITLE_TEXT', 'Average usage']].forEach(function (pair) {
+/* 8. the interface ships in Simplified Chinese */
+check('html lang is zh-CN', html.indexOf('lang="zh-CN"') >= 0);
+[['登录引导语', '登录以享受最佳 IQOS 体验'],
+ ['首页本周标签', '本周'],
+ ['平均使用量', '平均使用量'],
+ ['退出登录', '退出登录'],
+ ['语言选择', '选择你的语言']].forEach(function (pair) {
   const flat = html.replace(/\s+/g, ' ');
   check('copy ' + pair[0], flat.indexOf(pair[1]) >= 0);
 });
+
+/* 9. every tab label must be Chinese, not the old English set */
+['首页', '设备', '使用', '更多'].forEach(function (lbl) {
+  check('tab label ' + lbl, js.indexOf("label: '" + lbl + "'") >= 0);
+});
+
+/* 10. no English UI copy left behind */
+const leftovers = ['Log in', 'Get started', 'Cleaning Mode', 'Smart Gestures',
+  'Device name', 'Average usage', 'Total this month', 'Serial number',
+  'Forgot password', 'Keep me signed in', 'Log out', 'About the app'];
+const stillThere = leftovers.filter(function (s) { return html.indexOf(s) >= 0 || js.indexOf(s) >= 0; });
+check('no English UI strings remain', stillThere.length === 0, stillThere.join(','));
 
 console.log('');
 if (failed) {

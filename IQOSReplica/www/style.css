@@ -31,7 +31,10 @@ html, body {
   margin: 0; padding: 0; height: 100%;
   background: var(--paper);
   color: var(--charcoal);
-  font-family: 'IQOS', -apple-system, 'Helvetica Neue', sans-serif;
+  /* IQOS carries the latin wordmark + numerals; CJK falls through to the
+     system Chinese face so the interface stays fully readable in 简体中文. */
+  font-family: 'IQOS', 'PingFang SC', 'Hiragino Sans GB', 'Heiti SC',
+               'Microsoft YaHei', -apple-system, 'Helvetica Neue', sans-serif;
   font-size: 16px;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior: none;

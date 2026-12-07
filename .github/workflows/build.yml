@@ -83,14 +83,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: replica-latest
-          name: IQOS Replica (unsigned IPA)
+          name: IQOS 界面复刻版（未签名 IPA）
           body: |
-            Unsigned IPA built by GitHub Actions from this repository.
-            iOS rebuild of the IQOS Connect interface, reconstructed from the
-            shipped 5.77.10 resources: official IQOS font, brand palette,
-            product renders and bottom navigation, with the copytext strings
-            taken from the app's own copytext.json.
+            由 GitHub Actions 从本仓库源码构建的未签名 IPA。
+            基于 IQOS Connect 5.77.10 安装包资源 1:1 重建 iOS 界面：
+            官方 IQOS 字体、品牌配色、产品渲染图与底部导航，
+            全部界面文案统一为简体中文。
 
-            Sideload with Sideloadly / AltStore / 爱思助手 using your own Apple ID.
+            签名方式：用 Sideloadly / AltStore / 爱思助手 配合自己的 Apple ID 自签，7 天有效。
           files: IQOS-Replica.ipa
           fail_on_unmatched_files: true
