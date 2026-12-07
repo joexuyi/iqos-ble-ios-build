@@ -1,0 +1,13 @@
+{
+  "name": "iqos-replica-ios",
+  "version": "1.0.0",
+  "private": true,
+  "description": "iOS packaging of the reverse-engineered IQOS kernel (94 SCP schemas + 14 real USB HID frames)",
+  "scripts": {
+    "test": "node tools/selftest.js",
+    "test:dom": "node tools/domtest.js"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
+}

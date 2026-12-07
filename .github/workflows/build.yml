@@ -1,30 +1,52 @@
-name: Build IQOS BLE IPA
+name: Build IQOS Replica IPA
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [replica-ios]
 
 permissions:
   contents: write
 
 jobs:
+  # Gate: the ported decoder must pass its own regression before we spend a
+  # macOS runner on it. Same checks that run locally via tools/selftest.js.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Syntax check web kernel
+        run: |
+          node --check IQOSReplica/www/app.js
+          node --check IQOSReplica/www/data.js
+
+      - name: Decoder regression (94 schemas + 14 real frames)
+        run: node tools/selftest.js
+
   build:
+    needs: verify
     runs-on: macos-15
     timeout-minutes: 30
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Show Xcode version
         run: xcodebuild -version
 
+      - name: Show schemes
+        run: xcodebuild -project IQOSReplica.xcodeproj -list
+
       - name: Build unsigned app
         run: |
           xcodebuild \
-            -project IQOSBleApp.xcodeproj \
-            -scheme "IQOS BLE" \
+            -project IQOSReplica.xcodeproj \
+            -scheme "IQOS Replica" \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -33,26 +55,39 @@ jobs:
             SWIFT_VERSION=5.0 \
             build
 
-      - name: Package IPA
+      - name: Verify bundled kernel is inside the app
         run: |
-          APP="build/Build/Products/Release-iphoneos/IQOS BLE.app"
+          APP="build/Build/Products/Release-iphoneos/IQOS Replica.app"
           if [ ! -d "$APP" ]; then
             echo "Built app not found at $APP"
             find build -name "*.app" -maxdepth 6
             exit 1
           fi
+          echo "--- bundled www ---"
+          ls -l "$APP/www"
+          test -f "$APP/www/index.html"
+          test -f "$APP/www/app.js"
+          test -f "$APP/www/data.js"
+
+      - name: Package IPA
+        run: |
+          APP="build/Build/Products/Release-iphoneos/IQOS Replica.app"
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qry IQOS-BLE.ipa Payload
-          ls -lh IQOS-BLE.ipa
+          zip -qry IQOS-Replica.ipa Payload
+          ls -lh IQOS-Replica.ipa
+          unzip -l IQOS-Replica.ipa | grep -E "www/(index|app|data)" || true
 
       - name: Publish IPA as Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ipa-latest
-          name: IQOS BLE (unsigned IPA)
+          tag_name: replica-latest
+          name: IQOS Replica (unsigned IPA)
           body: |
-            Unsigned IPA built by GitHub Actions.
-            Sideload it with Sideloadly / AltStore / 爱思助手 using your own Apple ID.
-          files: IQOS-BLE.ipa
+            Unsigned IPA built by GitHub Actions from this repository.
+            Contains the reverse-engineered kernel: 94 SCP response schemas
+            + 14 real-device USB HID frames (CRC-8 verified).
+
+            Sideload with Sideloadly / AltStore / 爱思助手 using your own Apple ID.
+          files: IQOS-Replica.ipa
           fail_on_unmatched_files: true

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>IQOS Replica</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="hdr">
+    <div class="brand">
+      <span class="dot"></span>
+      <span class="ttl">IQOS REPLICA</span>
+    </div>
+    <div class="sub">SCP 94-schema decoder · USB HID capture</div>
+  </header>
+
+  <main id="page" class="page"></main>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab is-on" data-page="home">HOME</button>
+    <button class="tab" data-page="diag">DIAG</button>
+    <button class="tab" data-page="notes">NOTES</button>
+  </nav>
+</div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
