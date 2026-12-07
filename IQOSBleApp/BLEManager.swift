@@ -45,18 +45,20 @@ final class BLEManager: NSObject, ObservableObject {
     private var peripheralDelegate: BLEPeripheralDelegate?
     /// 一次待应答的请求：按「基码 + 类型」匹配响应，而不是"收到任何通知就算"。
     private struct Pending {
-        let base: UInt8?
-        let type: UInt8?
+        let id: UUID
+        let key: ResponseKey?
         let continuation: CheckedContinuation<Data, Error>
         var frames: [Data] = []
         var graceTask: Task<Void, Never>?
+        var timeoutTask: Task<Void, Never>?
     }
 
     private var pending: Pending?
-    private var hardTimeoutTask: Task<Void, Never>?
     // 串行命令通道：awaitingResponse 表示通道被占用；后来的 request 排队而不是报 busy。
     private var awaitingResponse = false
     private var slotWaiters: [CheckedContinuation<Void, Error>] = []
+    private var lastCommandAt = Date.distantPast
+    private let commandGap: TimeInterval = 0.12
     private var connectTimeoutTask: Task<Void, Never>?
     private var pendingPeripheral: CBPeripheral?
     private var advertisedNames: [UUID: String] = [:]
@@ -186,6 +188,11 @@ final class BLEManager: NSObject, ObservableObject {
         try await acquireSlot()
         defer { releaseSlot() }
 
+        // 命令之间留最小间隔，设备收到过快时会静默丢帧
+        let gap = commandGap - Date().timeIntervalSince(lastCommandAt)
+        if gap > 0 { try? await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000)) }
+        lastCommandAt = Date()
+
         let normalized = SCPFrame.normalize(command)
         let data = Data(normalized)
         addLog(.tx, bytes: data.hexString, note: note)
@@ -197,19 +204,25 @@ final class BLEManager: NSObject, ObservableObject {
 
         let key = ResponseKey.forCommand(normalized)
         if let key = key {
-            addLog(.info, bytes: "", note: String(
-                format: "期望响应 base 0x%02X type 0x%02X", Int(key.base), Int(key.type)
-            ))
+            addLog(.info, bytes: "", note: "期望响应 \(key.label)")
         }
 
         return try await withCheckedThrowingContinuation { continuation in
-            pending = Pending(base: key?.base, type: key?.type, continuation: continuation)
+            let id = UUID()
+            pending = Pending(id: id, key: key, continuation: continuation)
 
-            hardTimeoutTask?.cancel()
-            hardTimeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                self?.finishPendingTimeout()
+            // 超时任务绑定到本次请求的 id，且被取消时直接返回，
+            // 否则取消会让 Task.sleep 立刻返回、误杀下一条请求。
+            let task = Task { [weak self] in
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                await self.timeoutPending(id: id)
             }
+            pending?.timeoutTask = task
 
             peripheral.writeValue(data, for: scp, type: .withResponse)
         }
@@ -220,8 +233,7 @@ final class BLEManager: NSObject, ObservableObject {
     private func finishPending(returning data: Data) {
         guard let p = pending else { return }
         pending = nil
-        hardTimeoutTask?.cancel()
-        hardTimeoutTask = nil
+        p.timeoutTask?.cancel()
         p.graceTask?.cancel()
         p.continuation.resume(returning: data)
     }
@@ -229,49 +241,55 @@ final class BLEManager: NSObject, ObservableObject {
     private func failPending(_ error: Error) {
         guard let p = pending else { return }
         pending = nil
-        hardTimeoutTask?.cancel()
-        hardTimeoutTask = nil
+        p.timeoutTask?.cancel()
         p.graceTask?.cancel()
         p.continuation.resume(throwing: error)
     }
 
-    /// 只匹配到基码、类型不一致时，给 300ms 等更精确的那一帧；等不到就用它。
-    private func scheduleGrace() {
-        guard let p = pending, p.graceTask == nil else { return }
+    /// 只匹配到基码、类型不一致时，给 250ms 等更精确的那一帧；等不到就用它。
+    private func scheduleGrace(id: UUID) {
+        guard let p = pending, p.id == id, p.graceTask == nil else { return }
         pending?.graceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            self?.resolveGrace()
+            do {
+                try await Task.sleep(nanoseconds: 250_000_000)
+            } catch {
+                return
+            }
+            guard let self else { return }
+            await self.resolveGrace(id: id)
         }
     }
 
-    private func resolveGrace() {
-        guard let p = pending else { return }
-        var chosen: Data?
-        if let base = p.base {
-            chosen = p.frames.first { data in SCPFrame(data)?.base == base }
-        } else {
-            chosen = p.frames.first
-        }
-        guard let chosen = chosen else { return } // 交给硬超时处理
+    private func resolveGrace(id: UUID) {
+        guard let p = pending, p.id == id else { return }
+        // 只接受基码匹配的帧；基码不符的直接放弃，交给硬超时报失败，
+        // 绝不把别人的帧当作本条的结果。
+        guard let chosen = p.frames.first(where: { data in
+            guard let frame = SCPFrame(data) else { return false }
+            return p.key?.matches(frame) ?? true
+        }) else { return }
         addLog(.info, bytes: chosen.hexString, note: "按基码兜底交付")
         finishPending(returning: chosen)
     }
 
-    private func finishPendingTimeout() {
-        guard let p = pending else { return }
-        // 收到过帧但一条都没匹配上：兜底交付最后一帧，避免整页显示 "--"
-        if let last = p.frames.last {
+    private func timeoutPending(id: UUID) {
+        guard let p = pending, p.id == id else { return }
+        // 只把「基码匹配」的帧作为兜底；基码都不对的帧（例如上一条命令的迟到应答）
+        // 一律不交付，否则会把别人的数据填进本条字段。
+        let candidate = p.frames.reversed().first { data in
+            guard let frame = SCPFrame(data) else { return false }
+            return p.key?.matches(frame) ?? true
+        }
+        if let candidate {
             pending = nil
-            hardTimeoutTask = nil
             p.graceTask?.cancel()
-            let summary = SCPFrame(last)?.summary ?? "非标准帧"
-            addLog(.info, bytes: last.hexString, note: "超时兜底交付最后一帧（\(summary)）")
-            p.continuation.resume(returning: last)
+            let summary = SCPFrame(candidate)?.summary ?? "非标准帧"
+            addLog(.info, bytes: candidate.hexString, note: "超时兜底交付（\(summary)）")
+            p.continuation.resume(returning: candidate)
             return
         }
         pending = nil
-        hardTimeoutTask = nil
-        addLog(.error, bytes: "", note: "等待响应超时（1.8s 内未收到 SCP 通知）")
+        addLog(.error, bytes: "", note: "等待响应超时（未收到匹配的 SCP 帧）")
         p.continuation.resume(throwing: BLEError.timeout)
     }
 
@@ -394,21 +412,15 @@ final class BLEManager: NSObject, ObservableObject {
         p.frames.append(data)
         pending = p
 
-        let baseOK = p.base == nil || frame.base == p.base
-        let typeOK = p.type == nil || frame.type == p.type
-
-        if baseOK && typeOK {
+        if p.key?.matches(frame) ?? true {
             addLog(.rx, bytes: frame.hex, note: "响应匹配（\(frame.summary)）")
             finishPending(returning: data)
             return
         }
 
-        if baseOK {
-            addLog(.rx, bytes: frame.hex, note: String(
-                format: "响应候选：基码一致，类型 0x%02X ≠ 预期 0x%02X，稍候确认",
-                Int(frame.type), Int(p.type ?? 0)
-            ))
-            scheduleGrace()
+        if let key = p.key, key.bases.contains(frame.base) {
+            addLog(.rx, bytes: frame.hex, note: "响应候选：\(frame.summary)，稍候确认")
+            scheduleGrace(id: p.id)
             return
         }
 
@@ -422,6 +434,12 @@ final class BLEManager: NSObject, ObservableObject {
     func handleFailure(_ message: String) {
         lastError = message
         addLog(.error, bytes: "", note: message)
+    }
+
+    /// 写入被系统拒绝时必须立刻结束本条请求，否则会白等一个超时。
+    func handleWriteFailure(_ error: Error) {
+        let ns = error as NSError
+        failPending(BLEError.writeFailed("\(ns.code)：\(ns.localizedDescription)"))
     }
 
     func addLog(_ direction: LogEntry.Direction, bytes: String, note: String) {
@@ -441,6 +459,7 @@ enum BLEError: LocalizedError {
     case timeout
     case disconnected
     case unsupported
+    case writeFailed(String)
     var errorDescription: String? {
         switch self {
         case .notConnected: return "设备未连接"
@@ -448,6 +467,7 @@ enum BLEError: LocalizedError {
         case .timeout: return "等待设备响应超时"
         case .disconnected: return "设备已断开"
         case .unsupported: return "当前机型不支持该功能"
+        case .writeFailed(let detail): return "写入命令失败（\(detail)）"
         }
     }
 }
@@ -574,10 +594,10 @@ final class BLEPeripheralDelegate: NSObject, CBPeripheralDelegate {
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        if let error {
-            Task { @MainActor in
-                self.owner?.handleFailure("写入失败: \(error.localizedDescription)")
-            }
+        guard let error else { return }
+        Task { @MainActor in
+            self.owner?.handleFailure("写入失败: \(error.localizedDescription)")
+            self.owner?.handleWriteFailure(error)
         }
     }
 }
