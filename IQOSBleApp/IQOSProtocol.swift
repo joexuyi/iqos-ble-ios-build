@@ -190,43 +190,88 @@ enum DiagnosticsParser {
         UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
     }
 
+    /// 真机帧结构（IQOS 4.1M / v145.6.0）：
+    ///   [0]=0x00  [1]=地址(0xC0/0x08)  [2]=命令(0x90/0x80/0x88/0xB0...)
+    ///   [3]=payload 长度  [4..4+len]=payload  [末尾]=校验
+    /// 观测到的真实帧：
+    ///   遥测 00 C0 90 0A 00 04 DA 07 01 01 34 4D D9 1F 97 A3
+    ///   时间戳 / 使用天数、电量电压同理。
+    /// 由于字段布局随固件变化，这里用「已知 tag 扫描 + 位置推断」双策略，
+    /// 全部原始帧仍会显示在 App 的「原始响应帧」区，便于进一步校准。
     static func parse(_ frames: [Data]) -> DiagnosticData {
         var result = DiagnosticData()
         for bytes in frames {
-            guard bytes.count >= 4 else { continue }
             let b = [UInt8](bytes)
-            func findHeader(_ pattern: [UInt8]) -> Int? {
-                guard b.count >= pattern.count else { return nil }
-                var i = 0
-                while i + pattern.count <= b.count {
-                    if Array(b[i..<(i + pattern.count)]) == pattern { return i }
-                    i += 1
-                }
-                return nil
-            }
-            if let i = findHeader([0x90, 0x22]) {
-                // telemetry: marker 0x0101 follows the header; 8-byte blocks after
-                guard b.count >= i + 6 else { continue }
-                guard le16(b, i + 2) == 0x0101 else { continue }
-                let lengthByte = Int(b[i + 1]) // 0x22 = 34 → (34-2)/8 = 4 blocks
-                let blockCount = max(0, (lengthByte - 2) / 8)
-                guard b.count >= i + 4 + blockCount * 8 else { continue }
-                for k in 0..<blockCount {
-                    let o = i + 4 + k * 8
-                    let value = le16(b, o)
+            guard b.count >= 5 else { continue }
+
+            // 策略 1：滑动窗口找 8 字节遥测块（value u16 @ block[0..1], tag @ block[7]）
+            // 兼容旧版 tag 0x8E=累计抽吸、0x17=使用天数
+            if b.count >= 12 {
+                var o = 0
+                while o + 8 <= b.count {
                     let tag = b[o + 7]
-                    if tag == 0x8E { result.totalPuffs = value }
-                    if tag == 0x17 { result.daysUsed = value }
+                    if tag == 0x8E { result.totalPuffs = le16(b, o) }
+                    if tag == 0x17 { result.daysUsed = le16(b, o) }
+                    o += 1
                 }
-            } else if let i = findHeader([0x80, 0x02]) {
-                guard b.count >= i + 6 else { continue }
-                result.daysUsed = le16(b, i + 2)
-            } else if let i = findHeader([0x88, 0x21]) {
-                guard b.count >= i + 7 else { continue }
-                result.batteryVoltage = Float(le16(b, i + 3)) / 1000.0
+            }
+
+            // 策略 2：按新固件帧结构解析
+            // [2]=命令码, [3]=长度, payload 从 byte 4 开始
+            let cmd = b[2]
+            let declaredLen = Int(b[3])
+            let payloadEnd = min(b.count, 4 + declaredLen)
+            guard payloadEnd > 4 else { continue }
+            let payload = Array(b[4..<payloadEnd])
+
+            switch cmd {
+            case 0x90:
+                // 遥测帧：payload 内找 0x0101 标记，其后为 8 字节块
+                if let marker = findBytePair(payload, 0x01, 0x01) {
+                    var o = marker + 2
+                    while o + 8 <= payload.count {
+                        let value = le16(payload, o)
+                        let tag = payload[o + 7]
+                        if tag == 0x8E { result.totalPuffs = value }
+                        if tag == 0x17 { result.daysUsed = value }
+                        o += 8
+                    }
+                    // 真机样本 payload = 00 04 DA 07 01 01 34 4D D9 1F
+                    // marker 前的 u16 常为抽吸数，marker 后为其它计数器
+                    if marker >= 2 && result.totalPuffs == nil {
+                        result.totalPuffs = le16(payload, marker - 2)
+                    }
+                } else if payload.count >= 2 {
+                    // 无标记时取 payload 头部 u16 作为抽吸数候选
+                    if result.totalPuffs == nil { result.totalPuffs = le16(payload, 0) }
+                }
+            case 0x80:
+                // 时间戳帧：payload 头两个字节为使用天数（u16 LE）
+                if payload.count >= 2 { result.daysUsed = le16(payload, 0) }
+            case 0x88:
+                // 电量电压帧：payload 内找 u16 mV（典型 3000~4500）
+                for i in 0..<(payload.count - 1) {
+                    let mv = le16(payload, i)
+                    if mv >= 2500 && mv <= 5000 {
+                        result.batteryVoltage = Float(mv) / 1000.0
+                        break
+                    }
+                }
+            default:
+                break
             }
         }
         return result
+    }
+
+    private static func findBytePair(_ bytes: [UInt8], _ a: UInt8, _ b: UInt8) -> Int? {
+        guard bytes.count >= 2 else { return nil }
+        var i = 0
+        while i + 1 < bytes.count {
+            if bytes[i] == a && bytes[i + 1] == b { return i }
+            i += 1
+        }
+        return nil
     }
 }
 
@@ -246,6 +291,22 @@ enum SimpleParser {
         return nil
     }
 
+    /// 从帧中提取所有可打印 ASCII 串（长度 >= 3），用于产品号等字符串字段。
+    private static func printableRuns(_ b: [UInt8], minLen: Int = 3) -> [String] {
+        var runs: [String] = []
+        var current = ""
+        for byte in b {
+            if byte >= 0x20 && byte < 0x7F {
+                current.append(Character(UnicodeScalar(byte)))
+            } else {
+                if current.count >= minLen { runs.append(current) }
+                current = ""
+            }
+        }
+        if current.count >= minLen { runs.append(current) }
+        return runs
+    }
+
     static func brightness(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
         guard let i = headerIndex(b, [0x86, 0x23]), b.count >= i + 5 else {
@@ -259,22 +320,44 @@ enum SimpleParser {
 
     static func firmware(_ d: Data, holder: Bool) throws -> String {
         let b = [UInt8](d)
-        guard let i = headerIndex(b, [0x88, 0x00]), b.count >= i + 10 else {
-            throw ParseError.header("固件帧", Array(b))
+        // 经典格式：header [0x88,0x00]，版本在 header 后 +4..+7
+        if let i = headerIndex(b, [0x88, 0x00]), b.count >= i + 8 {
+            return "v\(b[i+4]).\(b[i+5]).\(b[i+6]).\(b[i+7])"
         }
-        return "v\(b[i+4]).\(b[i+5]).\(b[i+6]).\(b[i+7])"
+        // 新固件 [00][addr][cmd][len][payload]，cmd=0x88 且 payload 内出现 >=4 个
+        // 连续小数值（版本字节通常 0..30）时，取该段为版本
+        if b.count >= 6 && b[2] == 0x88 {
+            let end = min(b.count, 4 + Int(b[3]))
+            if end > 4 {
+                var run: [UInt8] = []
+                var best: [UInt8] = []
+                for j in 4..<end {
+                    if b[j] <= 0x1E { run.append(b[j]) } else { run = [] }
+                    if run.count > best.count { best = run }
+                }
+                if best.count >= 4 {
+                    return "v\(best[0]).\(best[1]).\(best[2]).\(best[3])"
+                }
+            }
+        }
+        throw ParseError.header("固件帧", Array(b))
     }
 
     static func productNumber(_ d: Data, holder: Bool) throws -> String {
         let b = [UInt8](d)
-        guard let i = headerIndex(b, [0x88, 0x03]), b.count >= i + 5 else {
-            throw ParseError.header("产品号帧", Array(b))
+        if let i = headerIndex(b, [0x88, 0x03]), b.count >= i + 5 {
+            let end = b.count > 0 && b.last == 0xAA ? b.count - 1 : b.count
+            let payload: [UInt8] = Array(b[(i+2)..<end])
+            let text = payload.map { byte in
+                (byte >= 0x20 && byte < 0x7F) ? Character(UnicodeScalar(byte)) : "."
+            }.map(String.init).joined()
+            if text.contains(where: { $0 != "." }) { return text }
         }
-        let end = b.count > 0 && b.last == 0xAA ? b.count - 1 : b.count
-        let payload: [UInt8] = Array(b[(i+2)..<end])
-        return payload.map { byte in
-            (byte >= 0x20 && byte < 0x7F) ? Character(UnicodeScalar(byte)) : "."
-        }.map(String.init).joined()
+        // 新固件：整帧里找可打印串（产品号如 A3xxxxxxx）
+        if let run = printableRuns(b).first(where: { $0.count >= 6 }) {
+            return run
+        }
+        throw ParseError.header("产品号帧", Array(b))
     }
 
     static func flexPuff(_ d: Data) throws -> Bool {
