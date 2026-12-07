@@ -21,13 +21,11 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Syntax check web kernel
-        run: |
-          node --check IQOSReplica/www/app.js
-          node --check IQOSReplica/www/data.js
+      - name: Syntax check web layer
+        run: node --check IQOSReplica/www/app.js
 
-      - name: Decoder regression (94 schemas + 14 real frames)
-        run: node tools/selftest.js
+      - name: UI completeness gate
+        run: node tools/verify.js
 
   build:
     needs: verify
@@ -67,7 +65,10 @@ jobs:
           ls -l "$APP/www"
           test -f "$APP/www/index.html"
           test -f "$APP/www/app.js"
-          test -f "$APP/www/data.js"
+          test -f "$APP/www/style.css"
+          test -f "$APP/www/assets/fonts/IQOS-Bold.ttf"
+          test -d "$APP/www/assets/img"
+          test -f "$APP/www/assets/img/cortez_default_image_t.png"
 
       - name: Package IPA
         run: |
@@ -76,7 +77,7 @@ jobs:
           cp -R "$APP" Payload/
           zip -qry IQOS-Replica.ipa Payload
           ls -lh IQOS-Replica.ipa
-          unzip -l IQOS-Replica.ipa | grep -E "www/(index|app|data)" || true
+          unzip -l IQOS-Replica.ipa | grep -E "www/|IQOS-Bold" | head -20 || true
 
       - name: Publish IPA as Release
         uses: softprops/action-gh-release@v2
@@ -85,8 +86,10 @@ jobs:
           name: IQOS Replica (unsigned IPA)
           body: |
             Unsigned IPA built by GitHub Actions from this repository.
-            Contains the reverse-engineered kernel: 94 SCP response schemas
-            + 14 real-device USB HID frames (CRC-8 verified).
+            iOS rebuild of the IQOS Connect interface, reconstructed from the
+            shipped 5.77.10 resources: official IQOS font, brand palette,
+            product renders and bottom navigation, with the copytext strings
+            taken from the app's own copytext.json.
 
             Sideload with Sideloadly / AltStore / 爱思助手 using your own Apple ID.
           files: IQOS-Replica.ipa
