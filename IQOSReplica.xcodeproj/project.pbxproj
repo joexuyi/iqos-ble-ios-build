@@ -8,11 +8,13 @@
 
 /* Begin PBXBuildFile section */
 		A20000010000000000000010 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000010 /* App.swift */; };
+		A20000010000000000000040 /* Bluetooth.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000040 /* Bluetooth.swift */; };
 		A20000010000000000000020 /* www in Resources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000030 /* www */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A20000020000000000000010 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		A20000020000000000000040 /* Bluetooth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bluetooth.swift; sourceTree = "<group>"; };
 		A20000020000000000000020 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000020000000000000030 /* www */ = {isa = PBXFileReference; lastKnownFileType = folder; path = www; sourceTree = "<group>"; };
 		A20000020000000000000FF0 /* IQOS Replica.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "IQOS Replica.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -41,6 +43,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000020000000000000010 /* App.swift */,
+				A20000020000000000000040 /* Bluetooth.swift */,
 				A20000020000000000000030 /* www */,
 				A20000020000000000000020 /* Info.plist */,
 			);
@@ -125,6 +128,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A20000010000000000000010 /* App.swift in Sources */,
+				A20000010000000000000040 /* Bluetooth.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

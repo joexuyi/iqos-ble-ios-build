@@ -203,6 +203,7 @@ h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 }
 .stat-big { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; }
 .stat-unit { font-size: 15px; color: var(--grey); }
+.stat-big.empty { font-size: 20px; color: var(--grey); font-weight: 700; letter-spacing: 0; }
 
 .tiles { margin-top: 26px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .tile {
@@ -290,6 +291,10 @@ h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 }
 .chart .bar.dim { background: #E7E5E1; }
 .chart .day { font-size: 11px; color: var(--grey); }
+/* no daily data yet: collapse the plot area so it reads as a placeholder
+   instead of an empty 190px void */
+.chart.empty { height: auto; padding-top: 8px; align-items: center; }
+.chart.empty .col { height: auto; }
 
 /* ---------- more list ---------- */
 .more-item {
@@ -422,3 +427,52 @@ html.phone #app {
   width: 390px; height: 844px;
   overflow: hidden;
 }
+
+/* ---------- live connection state ---------- */
+.linkbar {
+  flex: none;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px var(--pad);
+  background: var(--warm);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px; color: var(--grey);
+}
+.linkbar .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--grey-light); }
+.linkbar .dot.ok { background: var(--turquoise); }
+.linkbar .dot.wait { background: #E8A33D; }
+.linkbar .dot.off { background: var(--grey-light); }
+.linkbar .ltxt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.linkbar .lbtn {
+  flex: none; background: none; border: 1px solid var(--charcoal);
+  color: var(--charcoal); border-radius: 999px;
+  font-family: inherit; font-size: 11px; font-weight: 700;
+  padding: 4px 12px; cursor: pointer;
+}
+.linkbar .lbtn:disabled { opacity: .4; border-color: var(--grey-light); color: var(--grey); }
+
+.conncard {
+  margin-top: 26px;
+  background: var(--turquoise);
+  border-radius: 14px;
+  padding: 20px;
+}
+
+.devlist { margin-top: 14px; }
+.devrow {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; padding: 12px 14px; margin-bottom: 8px;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  font-family: inherit; font-size: 13px; color: var(--charcoal);
+  cursor: pointer; text-align: left;
+}
+.devrow .dn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.devrow .dr { flex: none; color: var(--grey); font-size: 11px; margin-left: 10px; }
+
+.logbox {
+  margin: 10px 0 0; padding: 12px;
+  background: #2B2833; color: #C8F5F4;
+  border-radius: 10px; max-height: 220px; overflow: auto;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 10px; line-height: 1.5; white-space: pre-wrap; word-break: break-all;
+}
+

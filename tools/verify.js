@@ -85,8 +85,8 @@ check('no credential inputs', html.indexOf('type="password"') < 0 && html.indexO
 /* 8. the interface ships in Simplified Chinese */
 check('html lang is zh-CN', html.indexOf('lang="zh-CN"') >= 0);
 [['欢迎页按钮', '开始使用'],
- ['首页本周标签', '本周'],
- ['平均使用量', '平均使用量'],
+ ['首页累计标签', '累计抽吸'],
+ ['实时状态卡', '实时状态'],
  ['设备序列号', '序列号'],
  ['语言选择', '选择你的语言']].forEach(function (pair) {
   const flat = html.replace(/\s+/g, ' ');
@@ -104,6 +104,28 @@ const leftovers = ['Log in', 'Get started', 'Cleaning Mode', 'Smart Gestures',
   'Forgot password', 'Keep me signed in', 'Log out', 'About the app'];
 const stillThere = leftovers.filter(function (s) { return html.indexOf(s) >= 0 || js.indexOf(s) >= 0; });
 check('no English UI strings remain', stillThere.length === 0, stillThere.join(','));
+
+/* 11. every number must come from the device, not from the markup */
+const fakeNumbers = ['214', '864', '1 250', '1250', '82%', '31 口', '14 口', '96<'];
+const fakeLeft = fakeNumbers.filter(function (s) { return html.indexOf(s) >= 0; });
+check('no hard-coded telemetry in markup', fakeLeft.length === 0, fakeLeft.join(','));
+check('empty state uses em dash', html.indexOf('>—<') >= 0);
+
+/* 12. native bridge is wired on both sides */
+check('js exposes window.__IQOS', js.indexOf('window.__IQOS') >= 0);
+check('js posts to iqos message handler',
+  js.indexOf('messageHandlers') >= 0 && js.indexOf('messageHandlers.iqos') >= 0);
+const swift = read('../Bluetooth.swift');
+const shell = read('../App.swift');
+check('swift adds iqos handler', shell.indexOf('name: "iqos"') >= 0);
+check('swift attaches transport on load', shell.indexOf('IQOSBluetooth.shared.attach') >= 0);
+check('swift uses recovered service uuid',
+  swift.indexOf('daebb240-b041-11e4-9e45-0002a5d5c51b') >= 0);
+check('swift uses recovered control char',
+  swift.indexOf('e16c6e20-b041-11e4-a4c3-0002a5d5c51b') >= 0);
+check('swift only sends read commands', swift.indexOf('net1: 0xC9, cmd: 0x10') < 0);
+check('bluetooth usage description present',
+  read('../Info.plist').indexOf('NSBluetoothAlwaysUsageDescription') >= 0);
 
 console.log('');
 if (failed) {

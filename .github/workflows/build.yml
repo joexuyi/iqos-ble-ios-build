@@ -27,6 +27,13 @@ jobs:
       - name: UI completeness gate
         run: node tools/verify.js
 
+      - name: Native BLE sources present
+        run: |
+          test -f IQOSReplica/App.swift
+          test -f IQOSReplica/Bluetooth.swift
+          grep -q "class IQOSBluetooth" IQOSReplica/Bluetooth.swift
+          grep -q "daebb240-b041-11e4-9e45-0002a5d5c51b" IQOSReplica/Bluetooth.swift
+
   build:
     needs: verify
     runs-on: macos-15
@@ -70,6 +77,16 @@ jobs:
           test -d "$APP/www/assets/img"
           test -f "$APP/www/assets/img/cortez_default_image_t.png"
 
+      - name: Verify Bluetooth layer is really linked
+        run: |
+          APP="build/Build/Products/Release-iphoneos/IQOS Replica.app"
+          echo "--- linked frameworks ---"
+          otool -L "$APP/IQOS Replica" | grep -iE "CoreBluetooth|WebKit|SwiftUI" || true
+          otool -L "$APP/IQOS Replica" | grep -qi CoreBluetooth || {
+            echo "CoreBluetooth not linked — native BLE layer missing"; exit 1; }
+          echo "--- bluetooth usage description ---"
+          /usr/libexec/PlistBuddy -c "Print :NSBluetoothAlwaysUsageDescription" "$APP/Info.plist"
+
       - name: Package IPA
         run: |
           APP="build/Build/Products/Release-iphoneos/IQOS Replica.app"
@@ -86,9 +103,11 @@ jobs:
           name: IQOS 界面复刻版（未签名 IPA）
           body: |
             由 GitHub Actions 从本仓库源码构建的未签名 IPA。
-            基于 IQOS Connect 5.77.10 安装包资源 1:1 重建 iOS 界面：
-            官方 IQOS 字体、品牌配色、产品渲染图与底部导航，
-            全部界面文案统一为简体中文。
+            基于 IQOS Connect 5.77.10 安装包资源 1:1 重建 iOS 界面，
+            界面文案统一为简体中文。
+
+            数据来自真机：CoreBluetooth 连接 IQOS 后按 SCP 协议读取
+            电量、累计抽吸、亮度、手势开关等字段，未上报前显示「—」。
 
             签名方式：用 Sideloadly / AltStore / 爱思助手 配合自己的 Apple ID 自签，7 天有效。
           files: IQOS-Replica.ipa

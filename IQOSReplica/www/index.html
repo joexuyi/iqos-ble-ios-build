@@ -98,13 +98,20 @@
       <div class="appbar-row">
         <img class="appbar-logo" src="assets/img/logo.png" alt="IQOS">
         <div class="appbar-right">
-          <span class="pill">1 250</span>
+          <span class="pill" id="battPill">—</span>
           <button class="icon-btn" data-go="more">
             <svg width="20" height="20" viewBox="0 0 20 20" fill="#fff"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>
           </button>
         </div>
       </div>
     </header>
+
+    <div class="linkbar" id="linkbar">
+      <span class="dot" id="linkDot"></span>
+      <span class="ltxt" id="linkText">正在准备蓝牙…</span>
+      <button class="lbtn" id="linkBtn">连接</button>
+    </div>
+
     <div class="scroll" style="padding-top:0">
       <div class="hero">
         <div class="hero-carousel" id="heroCarousel">
@@ -122,29 +129,29 @@
       </div>
 
       <div class="sheet">
-        <div class="caps">本周</div>
+        <div class="caps">累计抽吸</div>
         <div class="stat-line">
-          <span class="stat-big" id="weekPuffs">214</span>
-          <span class="stat-unit">口</span>
+          <span class="stat-big" id="lifeTotal">尚未读取</span>
+          <span class="stat-unit" id="lifeUnit" style="display:none">口</span>
         </div>
-        <p class="tiny" style="margin-top:10px">最近采集时间 – 今天 09:41</p>
+        <p class="tiny" style="margin-top:10px" id="syncHint">连接设备后自动读取</p>
         <button class="link" style="margin-top:6px" data-go="usage">查看详情</button>
 
         <div class="tiles">
           <button class="tile" data-go="device">
             <svg class="tile-ico" viewBox="0 0 26 26" fill="none"><rect x="5" y="2" width="11" height="22" rx="4" stroke="#34303D" stroke-width="2"/><rect x="13" y="7" width="8" height="15" rx="3.4" stroke="#34303D" stroke-width="2"/></svg>
             <span class="tile-t">我的 IQOS</span>
-            <span class="tile-s">ILUMA i ONE · 82%</span>
+            <span class="tile-s" id="tileDevSub">未连接</span>
           </button>
           <button class="tile" data-go="usage">
             <svg class="tile-ico" viewBox="0 0 26 26" fill="none"><path d="M3 21V11M9.5 21V5M16 21v-7M22.5 21V8" stroke="#34303D" stroke-width="2.6" stroke-linecap="round"/></svg>
             <span class="tile-t">使用情况</span>
-            <span class="tile-s">每周汇总</span>
+            <span class="tile-s" id="tileUseSub">暂无数据</span>
           </button>
-          <button class="tile" data-go="device" data-act="clean">
+          <button class="tile" data-go="device">
             <svg class="tile-ico" viewBox="0 0 26 26" fill="none"><path d="M13 3.5l7 3v6.2c0 4.4-3 8-7 9.3-4-1.3-7-4.9-7-9.3V6.5l7-3Z" stroke="#34303D" stroke-width="2"/><path d="M9.6 13.2l2.4 2.5 4.4-4.8" stroke="#01D3D2" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="tile-t">清洁模式</span>
-            <span class="tile-s">上次清洁：3 天前</span>
+            <span class="tile-s" id="cleanSub">设备未上报</span>
           </button>
           <button class="tile" data-go="more">
             <svg class="tile-ico" viewBox="0 0 26 26" fill="none"><circle cx="13" cy="13" r="9.4" stroke="#34303D" stroke-width="2"/><path d="M13 12.2v6" stroke="#34303D" stroke-width="2.4" stroke-linecap="round"/><circle cx="13" cy="8.4" r="1.3" fill="#34303D"/></svg>
@@ -153,10 +160,10 @@
           </button>
         </div>
 
-        <div style="margin-top:26px;background:var(--turquoise);border-radius:14px;padding:20px">
-          <div style="font-size:17px;font-weight:700">查看你的每周详细汇总</div>
-          <p class="body" style="margin:8px 0 0;font-size:14px">逐日记录你的转换进程。</p>
-          <button class="btn ghost" style="margin-top:16px;background:transparent;border-color:#34303D" data-go="usage">开始查看使用数据</button>
+        <div class="conncard" id="connCard">
+          <div class="conncard-t" id="connTitle">连接你的 IQOS</div>
+          <p class="body" id="connBody" style="margin:8px 0 0;font-size:14px">打开手机蓝牙，把设备靠近手机，App 会自动连接并读取电量与抽吸数据。</p>
+          <button class="btn ghost" id="connBtn" style="margin-top:16px;background:transparent;border-color:#34303D">开始连接</button>
         </div>
       </div>
     </div>
@@ -170,48 +177,56 @@
         <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><path d="M13.5 4.5L7 11l6.5 6.5" stroke="#34303D" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <img class="dev" src="assets/img/cortez_default_image_t.png" alt="IQOS ILUMA i ONE">
-      <div class="name">IQOS ILUMA i ONE</div>
+      <div class="name" id="devName">IQOS ILUMA i ONE</div>
     </div>
     <div class="device-body">
       <div class="batt-ring">
-        <div class="ring" style="--pct:82%"><i>82%</i></div>
+        <div class="ring" id="battRing" style="--pct:0%"><i id="battPct">—</i></div>
         <div>
           <div class="h-sect">电量</div>
-          <div class="tiny" style="margin-top:6px">烟杆已充电 · 还可抽吸 6 口</div>
+          <div class="tiny" id="battSub" style="margin-top:6px">等待设备上报</div>
         </div>
       </div>
 
       <div class="rows">
-        <button class="row" data-sheet="clean">
+        <div class="row">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><path d="M11 3l5.6 2.4v5c0 3.5-2.4 6.4-5.6 7.4-3.2-1-5.6-3.9-5.6-7.4v-5L11 3Z" stroke="#34303D" stroke-width="1.9"/></svg>
           <span class="row-t">清洁模式</span>
-          <span class="row-v">3 天前</span>
-          <svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
-        <button class="row" data-sheet="rename">
+          <span class="row-v" id="rowClean">—</span>
+        </div>
+        <div class="row">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><path d="M4 17.5L4.6 14l9.2-9.2a1.8 1.8 0 0 1 2.6 0l.8.8a1.8 1.8 0 0 1 0 2.6L8 17.4l-4 .1Z" stroke="#34303D" stroke-width="1.9" stroke-linejoin="round"/></svg>
           <span class="row-t">设备名称</span>
-          <span class="row-v">ILUMA i ONE</span>
-          <svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
-        <button class="row" data-sheet="vibration">
+          <span class="row-v" id="rowDevName">IQOS ILUMA i ONE</span>
+        </div>
+        <div class="row">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><rect x="7" y="3" width="8" height="16" rx="2.4" stroke="#34303D" stroke-width="1.9"/><path d="M3.4 8v6M18.6 8v6" stroke="#34303D" stroke-width="1.9" stroke-linecap="round"/></svg>
           <span class="row-t">智能手势</span>
-          <span class="row-v">已开启</span>
-          <svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
-        <button class="row" data-sheet="about">
+          <span class="row-v" id="rowGesture">—</span>
+        </div>
+        <div class="row">
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none"><circle cx="11" cy="11" r="8.2" stroke="#34303D" stroke-width="1.9"/><path d="M11 10v5.2" stroke="#34303D" stroke-width="2" stroke-linecap="round"/><circle cx="11" cy="7.1" r="1.1" fill="#34303D"/></svg>
-          <span class="row-t">关于我的设备</span>
-          <span class="row-v">v1.07</span>
-          <svg class="chev" viewBox="0 0 8 14" fill="none"><path d="M1 1l6 6-6 6" stroke="#B8B7BB" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
+          <span class="row-t">固件版本</span>
+          <span class="row-v" id="rowFirmware">—</span>
+        </div>
       </div>
 
       <div style="margin-top:22px;padding:18px;background:var(--warm);border-radius:14px">
         <div class="h-sect">序列号</div>
-        <div class="tiny" style="margin-top:6px;letter-spacing:.06em">TKBN3714YZMG5Z</div>
+        <div class="tiny" id="serialVal" style="margin-top:6px;letter-spacing:.06em">—</div>
       </div>
+
+      <div style="margin-top:22px;padding:18px;background:var(--warm);border-radius:14px">
+        <div class="h-sect">蓝牙连接</div>
+        <div class="tiny" id="devPhase" style="margin-top:6px">未连接</div>
+        <button class="btn ghost" id="devConnBtn" style="margin-top:14px">搜索并连接</button>
+        <div id="devList" class="devlist"></div>
+      </div>
+
+      <details style="margin-top:22px">
+        <summary class="tiny" style="cursor:pointer;color:var(--grey)">蓝牙诊断日志</summary>
+        <pre id="logBox" class="logbox"></pre>
+      </details>
     </div>
     <nav class="tabbar" data-tabs></nav>
   </section>
@@ -222,42 +237,37 @@
       <div class="appbar-row" style="height:60px">
         <span style="font-size:17px;font-weight:700;color:var(--charcoal)">使用情况</span>
         <div class="appbar-right">
-          <button class="icon-btn">
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M4 5.5h12M6.5 10h7M9 14.5h2" stroke="#34303D" stroke-width="1.9" stroke-linecap="round"/></svg>
+          <button class="icon-btn" id="usageRefresh">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v4h-4" stroke="#34303D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
       </div>
     </header>
     <div class="scroll" style="padding-top:18px">
       <div class="usage-head">
-        <div class="caps">本周抽吸</div>
+        <div class="caps">累计抽吸</div>
         <div class="stat-line">
-          <span class="stat-big" id="usageBig">214</span>
-          <span class="stat-unit">口</span>
+          <span class="stat-big" id="lifeTotal2">尚未读取</span>
+          <span class="stat-unit" id="lifeUnit2" style="display:none">口</span>
         </div>
-        <p class="tiny" style="margin-top:10px">最近采集时间 – 今天 09:41</p>
+        <p class="tiny" style="margin-top:10px" id="syncHint2">连接设备后自动读取</p>
       </div>
 
       <div class="pad">
         <div class="chart" id="usageChart"></div>
-      </div>
-
-      <div class="pad" style="margin-top:26px">
-        <div style="background:var(--warm);border-radius:14px;padding:18px">
-          <div class="h-sect">平均使用量</div>
-          <div class="stat-line" style="margin-top:8px">
-            <span style="font-size:28px;font-weight:700">31</span>
-            <span class="stat-unit">口 / 天</span>
-          </div>
-          <p class="tiny" style="margin-top:8px">基于近 3 个月计算</p>
-        </div>
+        <p class="tiny center" id="chartStatus" style="margin-top:12px">设备暂未上报每日明细</p>
       </div>
 
       <div class="pad" style="margin-top:22px">
-        <div class="rows" style="margin-top:0">
-          <div class="row"><span class="row-t">本月累计</span><span class="row-v">864 口</span></div>
-          <div class="row"><span class="row-t">TEREA 烟棒™</span><span class="row-v">96</span></div>
-          <div class="row"><span class="row-t">平均每次</span><span class="row-v">14 口</span></div>
+        <div style="background:var(--warm);border-radius:14px;padding:18px">
+          <div class="h-sect">实时状态</div>
+          <div class="rows" style="margin-top:12px">
+            <div class="row"><span class="row-t">电量</span><span class="row-v" id="uBatt">—</span></div>
+            <div class="row"><span class="row-t">亮度档位</span><span class="row-v" id="uBright">—</span></div>
+            <div class="row"><span class="row-t">自动启动</span><span class="row-v" id="uAuto">—</span></div>
+            <div class="row"><span class="row-t">FlexPuff</span><span class="row-v" id="uFlex">—</span></div>
+            <div class="row"><span class="row-t">收到的帧</span><span class="row-v" id="uRx">—</span></div>
+          </div>
         </div>
       </div>
     </div>
@@ -290,7 +300,7 @@
       <div class="h-sect" id="sheetTitle">清洁模式</div>
       <p class="body muted" id="sheetBody" style="margin-top:10px">定期使用此模式清洁你的设备。</p>
       <div style="margin-top:22px">
-        <button class="btn" id="sheetOk">开始清洁</button>
+        <button class="btn" id="sheetOk">知道了</button>
         <button class="btn ghost" id="sheetCancel" style="margin-top:12px">取消</button>
       </div>
     </div>
