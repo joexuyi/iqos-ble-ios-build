@@ -237,22 +237,29 @@ enum SDKCommand: UInt16 {
     case extendedUsageData = 0x08B
 }
 
-/// 两条诊断读的候选帧链：地址 0xC0（机身）/ 0xC9（转发到加热棒）、
-/// 带/不带 4 字节参数各来一条，谁先应答就用谁，结果写进诊断页。
-/// 只发「读」命令，不带 0x40 写标志，不会改动设备任何状态。
+/// 两条诊断读的候选帧链。顺序是「device 版优先」，因为官方 SDK 里同一命令号有两条路：
+///
+///   @0x2347c  Get Holder Life Data          → cmd 0x086, param 1   （分体 holder 版）
+///   @0x2c068  模块封装（p4m3g2 / vespucci） → cmd 0x086, param 0   （整机 device 版）
+///   @0x24fe4  Read extended holder Usage Data → cmd 0x08B, param 1
+///   @0x2c2d4  模块封装                       → cmd 0x08B, param 0
+///
+/// ILUMA i ONE 是 Mono（一体机），param 1 的 holder 版实测被设备回 `02 00 00 00` 拒绝，
+/// 上一版把这条拒绝当成「命中」就停了，压根没试过 param 0 —— 这是本次的核心修正。
+/// 地址 0xC0（机身）/ 0xC9（转发）两种也都留着，拒绝就自动换下一条。
 enum RawRead {
-    static let telemetry: [[UInt8]] = [
-        SCPBuild.frame(cmd: SDKCommand.holderLifeData.rawValue, address: 0xC0, param: 1),
-        SCPBuild.frame(cmd: SDKCommand.holderLifeData.rawValue, address: 0xC9, param: 1),
-        SCPBuild.frame(cmd: SDKCommand.holderLifeData.rawValue, address: 0xC0),
-        SCPBuild.frame(cmd: SDKCommand.extendedUsageData.rawValue, address: 0xC0, param: 1),
-    ]
-    static let usageDays: [[UInt8]] = [
-        SCPBuild.frame(cmd: SDKCommand.extendedUsageData.rawValue, address: 0xC0, param: 1),
-        SCPBuild.frame(cmd: SDKCommand.extendedUsageData.rawValue, address: 0xC9, param: 1),
-        SCPBuild.frame(cmd: SDKCommand.extendedUsageData.rawValue, address: 0xC0),
-        SCPBuild.frame(cmd: SDKCommand.holderLifeData.rawValue, address: 0xC0, param: 1),
-    ]
+    static func chain(_ cmd: UInt16) -> [[UInt8]] {
+        [
+            SCPBuild.frame(cmd: cmd, address: 0xC0, param: 0),   // device 版 + 显式 0 参数
+            SCPBuild.frame(cmd: cmd, address: 0xC0),             // device 版 + 无载荷（E=0）
+            SCPBuild.frame(cmd: cmd, address: 0xC9, param: 0),
+            SCPBuild.frame(cmd: cmd, address: 0xC0, param: 1),   // holder 版（已知被 Mono 拒）
+            SCPBuild.frame(cmd: cmd, address: 0xC9, param: 1),
+        ]
+    }
+
+    static let telemetry = chain(SDKCommand.holderLifeData.rawValue)
+    static let usageDays = chain(SDKCommand.extendedUsageData.rawValue)
 }
 
 // MARK: - SCP 帧（两种帧族，均按真机字节反推并用 CRC 验证）
@@ -593,9 +600,11 @@ enum SimpleParser {
 
     /// 设备对"读设置"类命令只回统一状态码 `02 00 00 00`，不带真实取值。
     /// 实测：自动启动、振动设置、读取亮度的应答都是这个，不能当成"关闭"来显示。
-    /// 也包含 ILUMA One 对 holder 类命令（0x086 / 0x08B）的拒绝。
+    /// 也包含 ILUMA One 对 holder 版命令（param=1）的拒绝：`02 00 00 00`。
+    /// 看到它就是「这条命令不支持」，应当换下一条候选，而不是当成应答成功。
     static func isStatusAck(_ p: [UInt8]) -> Bool {
-        p.count == 4 && p[0] == 0x02 && p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00
+        guard (4...5).contains(p.count), p[0] == 0x02 else { return false }
+        return p.dropFirst().allSatisfy { $0 == 0x00 }
     }
 
     /// 从载荷中按优先级挑出 0/1 标志位。

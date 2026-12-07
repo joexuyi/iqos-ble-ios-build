@@ -402,7 +402,7 @@ struct DataTab: View {
             } header: {
                 Text("记录存储")
             } footer: {
-                Text("ILUMA One 是 Mono 机型，holder 类命令（0x086/0x08B）只回状态码 0x02；官方 App 在这类机型上走记录接口 cmd 0x00D，载荷 = [类型][序号 lo][序号 hi][00]。")
+                Text("ILUMA One 是 Mono 机型：holder 版命令（0x086/0x08B, param=1）实测只回状态码 0x02；device 版（param=0）与记录接口 cmd 0x00D 都已自动探过，结果见下方。")
                     .font(.caption2)
             }
 
@@ -449,9 +449,12 @@ struct DataTab: View {
         }
     }
 
-    /// 候选帧链：一条不应答就换下一条（地址 / 参数不同），全都不应才判失败。
-    /// 只发「读」命令，不带写标志，不会改动设备状态。
+    /// 候选帧链：一条无应答、或者被设备回统一状态码 `02 00 00 00`（=这条不支持），
+    /// 就换下一条；只有拿到实质载荷才算命中。
+    /// 只发「读」命令，不带 0x40 写标志，不会改动设备状态。
     private func askAny(_ candidates: [[UInt8]], note: String, timeout: Double = 0.85) async -> Data? {
+        var rejected: [String] = []
+        var lastReject: Data?
         for (index, command) in candidates.enumerated() {
             do {
                 let frame = try await ble.request(
@@ -460,15 +463,28 @@ struct DataTab: View {
                     timeout: timeout,
                     permissive: true
                 )
-                if let parsed = SCPFrame(frame) {
-                    rawFrames.append("\(note): \(parsed.hex)（命中候选 \(index + 1)，\(parsed.summary)）")
-                } else {
-                    rawFrames.append("\(note): \(frame.hexString)（CRC 校验失败）")
+                guard let parsed = SCPFrame(frame) else {
+                    rawFrames.append("\(note) #\(index + 1): \(frame.hexString)（CRC 校验失败）")
+                    continue
                 }
+                if SimpleParser.isStatusAck(parsed.payload) {
+                    // 设备明确拒绝，继续试下一条（这正是上一版卡住的地方）
+                    rejected.append("#\(index + 1) 被拒")
+                    lastReject = frame
+                    rawFrames.append("\(note) #\(index + 1) 被拒：\(parsed.hex)")
+                    continue
+                }
+                let rej = rejected.isEmpty ? "" : "（前面 \(rejected.joined(separator: "、"))）"
+                rawFrames.append("\(note): \(parsed.hex)（命中候选 \(index + 1)\(rej)，\(parsed.summary)）")
                 return frame
             } catch {
+                rejected.append("#\(index + 1) 无应答")
                 continue
             }
+        }
+        if let lastReject {
+            rawFrames.append("\(note): \(candidates.count) 条候选全被拒（\(rejected.joined(separator: "、"))）")
+            return lastReject
         }
         rawFrames.append("\(note): 失败 — \(candidates.count) 条候选命令均无应答")
         return nil
@@ -496,7 +512,7 @@ struct DataTab: View {
         guard let frame = SCPFrame(data) else { return "应答无法解析" }
         let p = frame.payload
         if SimpleParser.isStatusAck(p) {
-            return "状态码 0x02（Mono 机型拒绝 holder 命令）"
+            return "状态码 0x02（device/holder 版候选全部被拒）"
         }
         return "已应答 \(p.count) 字节，字段待定"
     }
@@ -620,6 +636,10 @@ struct DataTab: View {
             appendPayloadLine("使用记录", f)
         }
         diagnostics = DiagnosticsParser.parse(dframes)
+
+        // 记录存储自动探一遍：Mono 机型的抽吸数据只可能在这条通道上，
+        // 一次刷新就把证据全打出来，不用再手动点按钮。
+        await scanRecords()
 
         let failed = rawFrames.filter { $0.contains("失败") }.count
         refreshError = failed > 0 ? "\(failed) 项读取失败，详见下方原始响应帧。" : ""
