@@ -327,6 +327,9 @@ struct DataTab: View {
     @State private var flexPuff: Bool?
     @State private var autoStart: Bool?
     @State private var vibration: String = "--"
+    @State private var rawFrames: [String] = []
+    @State private var refreshError: String = ""
+    @State private var refreshing = false
 
     var body: some View {
         List {
@@ -354,43 +357,92 @@ struct DataTab: View {
             }
 
             Section {
-                Button("刷新全部数据") { Task { await refresh() } }
+                Button { Task { await refresh() } } label: {
+                    HStack {
+                        Label("刷新全部数据", systemImage: "arrow.clockwise")
+                        if refreshing { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(refreshing)
+            }
+
+            if !refreshError.isEmpty {
+                Section("读取错误") {
+                    Text(refreshError).font(.caption).foregroundStyle(.red)
+                }
+            }
+
+            if !rawFrames.isEmpty {
+                Section("原始响应帧（诊断用）") {
+                    ForEach(rawFrames, id: \.self) { line in
+                        Text(line).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    }
+                }
             }
         }
-        .task { await refresh() }
+        .task {
+            // 等 SCP 特征值订阅完成再读，否则第一批命令会失败被吞
+            for _ in 0..<50 {
+                if ble.scpReady { break }
+                try? await Task.sleep(nanoseconds: 100_000_000) // 0.1s
+            }
+            await refresh()
+        }
+    }
+
+    /// 发一条命令并记录原始响应帧；返回 nil 表示这条失败，不影响其他项。
+    private func ask(_ command: [UInt8], note: String) async -> Data? {
+        do {
+            let frame = try await ble.request(command, note: note)
+            rawFrames.append("\(note): \(frame.hexString)")
+            return frame
+        } catch {
+            rawFrames.append("\(note): 失败 — \(error.localizedDescription)")
+            return nil
+        }
     }
 
     private func refresh() async {
-        do {
-            var frames: [Data] = []
-            for command in Cmd.diagnosisSequence {
-                frames.append(try await ble.request(command, note: "诊断数据"))
-            }
-            diagnostics = DiagnosticsParser.parse(frames)
+        refreshing = true
+        defer { refreshing = false }
+        rawFrames = []
+        refreshError = ""
+        guard ble.scpReady else {
+            refreshError = "SCP 控制特征尚未订阅成功，请断开重连后再试。"
+            return
+        }
 
-            let fwFrame = try await ble.request(Cmd.loadStickFirmware, note: "读取固件")
-            firmware = try SimpleParser.firmware(fwFrame, holder: false)
+        // 诊断：逐条命令，各自收集
+        var dframes: [Data] = []
+        for command in Cmd.diagnosisSequence {
+            if let f = await ask(command, note: "诊断") { dframes.append(f) }
+        }
+        diagnostics = DiagnosticsParser.parse(dframes)
 
-            let pnFrame = try await ble.request(Cmd.loadProductNumber, note: "读取产品号")
-            productNumber = try SimpleParser.productNumber(pnFrame, holder: false)
-
-            if ble.deviceModel.supportsFlex {
-                let flexFrame = try await ble.request(Cmd.loadFlexPuff, note: "读取 FlexPuff")
-                flexPuff = try SimpleParser.flexPuff(flexFrame)
-            }
-            if ble.deviceModel.supportsAutoStart {
-                let autoFrame = try await ble.request(Cmd.loadAutoStart, note: "读取自动启动")
-                autoStart = try SimpleParser.autoStart(autoFrame)
-            }
-            let vibFrame = try await ble.request(Cmd.loadVibrationSettings, note: "读取振动设置")
-            let vib = try SimpleParser.vibration(vibFrame)
+        if let f = await ask(Cmd.loadStickFirmware, note: "固件") {
+            firmware = (try? SimpleParser.firmware(f, holder: false)) ?? "解析失败"
+        }
+        if let f = await ask(Cmd.loadProductNumber, note: "产品号") {
+            productNumber = (try? SimpleParser.productNumber(f, holder: false)) ?? "解析失败"
+        }
+        if ble.deviceModel.supportsFlex,
+           let f = await ask(Cmd.loadFlexPuff, note: "FlexPuff") {
+            flexPuff = try? SimpleParser.flexPuff(f)
+        }
+        if ble.deviceModel.supportsAutoStart,
+           let f = await ask(Cmd.loadAutoStart, note: "自动启动") {
+            autoStart = try? SimpleParser.autoStart(f)
+        }
+        if let f = await ask(Cmd.loadVibrationSettings, note: "振动设置"),
+           let vib = try? SimpleParser.vibration(f) {
             vibration = [
                 vib.heating ? "加热" : "", vib.starting ? "启动" : "",
                 vib.puffEnd ? "抽吸结束" : "", vib.manualEnd ? "手动结束" : "",
             ].filter { !$0.isEmpty }.joined(separator: " / ")
-        } catch {
-            ble.handleFailure(error.localizedDescription)
         }
+
+        let failed = rawFrames.filter { $0.contains("失败") }.count
+        refreshError = failed > 0 ? "\(failed) 项读取失败，详见下方原始响应帧。" : ""
     }
 }
 
