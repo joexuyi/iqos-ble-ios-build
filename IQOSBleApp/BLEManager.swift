@@ -46,6 +46,7 @@ final class BLEManager: NSObject, ObservableObject {
     private var responseTimeoutTask: Task<Void, Never>?
     private var awaitingResponse = false
     private var expectedPattern: [UInt8]?
+    private var collectedFrames: [Data] = []   // all SCP notifications during this request
     private let responseLock = NSLock()
     private var connectTimeoutTask: Task<Void, Never>?
     private var pendingPeripheral: CBPeripheral?
@@ -162,10 +163,11 @@ final class BLEManager: NSObject, ObservableObject {
             awaitingResponse = true
             responseContinuation = continuation
             expectedPattern = ResponseFrame.pattern(for: command)
+            collectedFrames = []
             responseLock.unlock()
 
             responseTimeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 6_000_000_000) // 6s
+                try? await Task.sleep(nanoseconds: 3_000_000_000) // 3s
                 guard let self else { return }
                 await self.timeoutResponse()
             }
@@ -281,19 +283,23 @@ final class BLEManager: NSObject, ObservableObject {
                 responseLock.unlock()
                 return
             }
-            // 跳过设备主动推送的无关帧（遥测、电量等），只接收匹配当前命令的响应
-            if let pattern = expectedPattern, !ResponseFrame.matches(bytes, pattern: pattern) {
+            // 记录所有通知。匹配当前命令的立即返回；不匹配的先暂存，
+            // 超时后兜底返回最近一帧，避免真响应因位置差异被丢弃而超时。
+            if let pattern = expectedPattern, ResponseFrame.matches(bytes, pattern: pattern) {
+                awaitingResponse = false
+                responseContinuation = nil
+                expectedPattern = nil
+                collectedFrames = []
                 responseLock.unlock()
-                addLog(.info, bytes: data.hexString, note: "跳过无关通知")
-                return
+                responseTimeoutTask?.cancel()
+                responseTimeoutTask = nil
+                addLog(.rx, bytes: data.hexString, note: "响应匹配")
+                continuation.resume(returning: data)
+            } else {
+                collectedFrames.append(data)
+                addLog(.rx, bytes: data.hexString, note: "暂存待匹配通知")
+                responseLock.unlock()
             }
-            awaitingResponse = false
-            responseContinuation = nil
-            expectedPattern = nil
-            responseLock.unlock()
-            responseTimeoutTask?.cancel()
-            responseTimeoutTask = nil
-            continuation.resume(returning: data)
         }
     }
 
@@ -312,9 +318,18 @@ final class BLEManager: NSObject, ObservableObject {
             awaitingResponse = false
             responseContinuation = nil
             expectedPattern = nil
+            let frames = collectedFrames
+            collectedFrames = []
             responseLock.unlock()
-            continuation.resume(throwing: BLEError.timeout)
-            addLog(.error, bytes: "", note: "等待响应超时（未收到匹配的帧头）")
+            // 兜底：如果有收到任何通知，交给解析器判断（它会对不认识的帧静默跳过），
+            // 而不是直接超时。这样即使帧头位置不同也能拿到数据。
+            if let last = frames.last {
+                addLog(.info, bytes: last.hexString, note: "未精确匹配，兜底交付最后一帧给解析器")
+                continuation.resume(returning: last)
+            } else {
+                addLog(.error, bytes: "", note: "等待响应超时（未收到任何通知）")
+                continuation.resume(throwing: BLEError.timeout)
+            }
         } else {
             responseLock.unlock()
         }
