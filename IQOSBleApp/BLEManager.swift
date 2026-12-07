@@ -74,19 +74,31 @@ final class BLEManager: NSObject, ObservableObject {
 
     func connect(_ peripheral: CBPeripheral) {
         stopScan()
+        let delegate = BLEPeripheralDelegate(owner: self)
+        peripheralDelegate = delegate
+        lastError = nil
+
+        // iOS 可能已在系统层面连着这台设备（配对记录/官方 App 残留）。
+        // 此时再调 connect 会一直挂起，直接接管已连接实例。
+        let systemConnected = central.retrieveConnectedPeripherals(withServices: [GATT.coreService])
+        if let existing = systemConnected.first(where: { $0.identifier == peripheral.identifier }) {
+            existing.delegate = delegate
+            addLog(.info, bytes: "", note: "设备已被系统连接，直接接管")
+            connectingName = existing.name ?? peripheral.name ?? "未知设备"
+            handleConnected(existing)
+            return
+        }
+
         pendingPeripheral = peripheral
         connectingName = peripheral.name ?? "未知设备"
         connectionPhase = "发起连接"
-        lastError = nil
-        let delegate = BLEPeripheralDelegate(owner: self)
-        peripheralDelegate = delegate
         peripheral.delegate = delegate
         central.connect(peripheral, options: nil)
         addLog(.info, bytes: "", note: "正在连接 \(peripheral.name ?? "未知设备")")
 
         connectTimeoutTask?.cancel()
         connectTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
             guard let self else { return }
             await self.onConnectTimeout()
         }
@@ -98,7 +110,13 @@ final class BLEManager: NSObject, ObservableObject {
         pendingPeripheral = nil
         connectingName = nil
         connectionPhase = ""
-        handleFailure("连接超时：12 秒内未建立连接。请确认设备未被官方 App 占用，且已开机并靠近手机。")
+        handleFailure("连接超时：20 秒内 iOS 未收到设备应答（错误码 6/7 表示链路层连接失败）。请：1) 长按 IQOS 按键 10 秒重启；2) iOS 设置→蓝牙→忽略此设备后开关一次蓝牙；3) 确保官方 App 未占用设备。")
+    }
+
+    private func bleErrorDetail(_ error: Error?) -> String {
+        guard let error else { return "无返回错误" }
+        let ns = error as NSError
+        return "\(ns.domain) 码 \(ns.code)：\(ns.localizedDescription)"
     }
 
     private func clearConnectState() {
@@ -362,19 +380,27 @@ extension BLEManager: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
             self.clearConnectState()
-            self.handleFailure("连接失败: \(error?.localizedDescription ?? "未知错误")")
+            let detail = self.bleErrorDetail(error)
+            self.addLog(.error, bytes: "", note: "连接失败 \(detail)")
+            self.handleFailure("连接失败：\(detail)。请重启 IQOS（长按按键 10 秒）并在 iOS 蓝牙设置里忽略此设备后重试。")
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
+            let wasPending = self.pendingPeripheral?.identifier == peripheral.identifier
             self.clearConnectState()
             self.connectedPeripheral = nil
             self.scpCharacteristic = nil
             self.batteryCharacteristic = nil
             self.batteryPercent = nil
-            self.addLog(.info, bytes: "", note: "设备已断开")
-            if let error { self.lastError = error.localizedDescription }
+            let detail = self.bleErrorDetail(error)
+            self.addLog(.info, bytes: "", note: "设备已断开 \(detail)")
+            if wasPending {
+                self.handleFailure("设备在连接阶段断开：\(detail)。请重启设备并清除 iOS 蓝牙配对记录后重试。")
+            } else if let error {
+                self.lastError = detail
+            }
         }
     }
 }
