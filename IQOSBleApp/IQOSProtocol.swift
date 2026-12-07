@@ -157,6 +157,73 @@ enum SCPBuild {
         out.append(0x00)                       // 占位，由 normalize 重算 CRC8
         return SCPFrame.normalize(out)
     }
+
+    /// 载荷不是「参数」而是自定义字节（记录读取就是这种）时用这个。
+    /// E 直接由载荷长度推出：4 字节 → E=1，对应 header0 的 0x04。
+    static func frame(cmd: UInt16, address: UInt8, payload: [UInt8]) -> [UInt8] {
+        let e = UInt8(max(0, min(3, payload.count / 4)))
+        var out: [UInt8] = [
+            0x00,
+            address,
+            (e << 2) | UInt8(cmd & 0x03),
+            UInt8((cmd >> 2) & 0x3F),
+        ]
+        out += payload
+        out.append(0x00)
+        return SCPFrame.normalize(out)
+    }
+}
+
+// MARK: - 记录存储（p4m3g2 / ILUMA One 的取数通道）
+
+/// ILUMA i ONE 是 Mono 机型：加热棒和机身一体，`Get Holder Life Data` /
+/// `Read extended holder Usage Data` 这类「分体 holder」命令会被设备用统一状态码
+/// `02 00 00 00` 拒掉（实测：两条都是这个，和读设置时的 ACK 一模一样）。
+///
+/// 官方 App 在 p4m3g2 平台上取抽吸数据走的是「记录存储」接口：
+///   cmd 0x00D，载荷 4 字节 = [记录类型][序号 lo][序号 hi][00]
+/// 证据（libiqos-core-multiplatform.so，arm64）：
+///   @0x2cb00 `scp_api_get_dev_p4m3g2_puff_data_record(index)`：
+///        req = { 0x40, idx(u16) } → bl 0x1d44c
+///   @0x1d44c 记录读取原语：w1 = 0xD0000 | param → cmd 0x00D，超时 1000ms
+///   @0x163e0 载荷编码：out[0]=src[0]、out[1]=src[2]、out[2]=src[3]、out[3]=src[4]
+///        → 载荷恰好 4 字节，E=1
+/// 记录应答（@0x16418 / @0x19bc0）：payload[0] = 记录内容长度，payload[1...] = 内容，
+/// 内容里 u16 序号在偏移 0（0x2cb00 会拿它跟请求的序号比对，不等就重试）。
+enum RecordStore {
+    static let command: UInt16 = 0x00D
+    /// 抽吸记录的类型字节（0x2cb00 里写死的就是 0x40）
+    static let puffType: UInt8 = 0x40
+    /// 同一机制下另外几种记录类型（SDK @0x2252c/0x22600/0x226d4/0x227e0/0x22a54/0x22bb8）
+    static let otherTypes: [UInt8] = [0x00, 0x01, 0x02, 0x04]
+
+    static func frame(type: UInt8, index: UInt16, address: UInt8 = 0xC0) -> [UInt8] {
+        SCPBuild.frame(
+            cmd: command,
+            address: address,
+            payload: [type, UInt8(index & 0xFF), UInt8((index >> 8) & 0xFF), 0x00]
+        )
+    }
+
+    static func describe(_ payload: [UInt8]) -> [String] {
+        guard !payload.isEmpty else { return ["载荷为空"] }
+        var out = [String(format: "声明长度 %d，实际 %d", Int(payload[0]), payload.count - 1)]
+        let content = Array(payload.dropFirst())
+        guard !content.isEmpty else { return out }
+        if content.count >= 2 {
+            out.append("序号 \(UInt16(content[0]) | (UInt16(content[1]) << 8))")
+        }
+        if content.count >= 6 { out.append("u32#1 \(RecordStore.u32(content, 2))") }
+        if content.count >= 10 { out.append("u32#2 \(RecordStore.u32(content, 6))") }
+        if content.count > 10 {
+            out.append("尾部 \(PayloadScan.hex(Array(content.dropFirst(10))))")
+        }
+        return out
+    }
+
+    private static func u32(_ b: [UInt8], _ o: Int) -> UInt32 {
+        UInt32(b[o]) | (UInt32(b[o + 1]) << 8) | (UInt32(b[o + 2]) << 16) | (UInt32(b[o + 3]) << 24)
+    }
 }
 
 /// 命令号直接取自 libiqos-core-multiplatform.so 里 call_impl 的实参
@@ -348,6 +415,9 @@ struct ResponseKey {
         case (0x00, 0x25): return ResponseKey(bases: [0x04], type: 0x25)      // FlexBattery
         case (0x05, 0x22): return ResponseKey(bases: [0x05], type: 0x22)      // FlexPuff
         case (0x07, 0x24): return ResponseKey(bases: [0x07], type: 0x24)      // 暂停模式 / 自动启动
+        // 记录读取 cmd 0x00D：响应基码会随载荷长度变（E=1→0x8D，E=2→0x89，E=3→0x8B），
+        // 基码掩码 0x5F 恰好把 E 位也掩进去了，所以这里只做宽松匹配。
+        case (0x05, 0x03): return ResponseKey(bases: [], type: nil, permissive: true)
         default:
             // 写类命令只回 ACK：0x44→0xE4、0x45→0xE5、0x46→0xE6、0x47→0xE7
             return ResponseKey(bases: [cmd & 0x5F], type: type)
@@ -523,7 +593,8 @@ enum SimpleParser {
 
     /// 设备对"读设置"类命令只回统一状态码 `02 00 00 00`，不带真实取值。
     /// 实测：自动启动、振动设置、读取亮度的应答都是这个，不能当成"关闭"来显示。
-    private static func isStatusAck(_ p: [UInt8]) -> Bool {
+    /// 也包含 ILUMA One 对 holder 类命令（0x086 / 0x08B）的拒绝。
+    static func isStatusAck(_ p: [UInt8]) -> Bool {
         p.count == 4 && p[0] == 0x02 && p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00
     }
 

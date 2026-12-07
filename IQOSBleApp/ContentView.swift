@@ -332,6 +332,10 @@ struct DataTab: View {
     @State private var diagLines: [String] = []
     @State private var gotLife = false
     @State private var gotUsage = false
+    @State private var lifeNote: String?
+    @State private var usageNote: String?
+    @State private var recordLines: [String] = []
+    @State private var scanning = false
     @State private var refreshError: String = ""
     @State private var refreshing = false
 
@@ -350,13 +354,11 @@ struct DataTab: View {
             Section("诊断数据") {
                 InfoRow(
                     title: "累计抽吸数",
-                    value: diagnostics?.totalPuffs.map(String.init)
-                        ?? (gotLife ? "已应答，字段待定（见下方载荷）" : "--")
+                    value: diagnostics?.totalPuffs.map(String.init) ?? lifeNote ?? "--"
                 )
                 InfoRow(
                     title: "使用天数",
-                    value: diagnostics?.daysUsed.map(String.init)
-                        ?? (gotUsage ? "已应答，字段待定（见下方载荷）" : "--")
+                    value: diagnostics?.daysUsed.map(String.init) ?? usageNote ?? "--"
                 )
                 InfoRow(title: "电池电压", value: diagnostics?.batteryVoltage.map { String(format: "%.3f V", $0) } ?? "--")
                 InfoRow(title: "GATT 电量", value: ble.batteryPercent.map { "\($0)%" } ?? "--")
@@ -382,6 +384,26 @@ struct DataTab: View {
                 Section("读取错误") {
                     Text(refreshError).font(.caption).foregroundStyle(.red)
                 }
+            }
+
+            Section {
+                Button { Task { await scanRecords() } } label: {
+                    HStack {
+                        Label("读取抽吸记录（0x00D）", systemImage: "list.number")
+                        if scanning { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(scanning || !ble.scpReady)
+                if !recordLines.isEmpty {
+                    ForEach(recordLines, id: \.self) { line in
+                        Text(line).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    }
+                }
+            } header: {
+                Text("记录存储")
+            } footer: {
+                Text("ILUMA One 是 Mono 机型，holder 类命令（0x086/0x08B）只回状态码 0x02；官方 App 在这类机型上走记录接口 cmd 0x00D，载荷 = [类型][序号 lo][序号 hi][00]。")
+                    .font(.caption2)
             }
 
             if !diagLines.isEmpty {
@@ -469,14 +491,86 @@ struct DataTab: View {
         }
     }
 
-    private func refresh() async {
-        if refreshing { return }
+    /// holder 类命令（0x086 / 0x08B）在本机的应答性质：状态码 0x02 = 设备拒绝。
+    private func replyNote(_ data: Data) -> String {
+        guard let frame = SCPFrame(data) else { return "应答无法解析" }
+        let p = frame.payload
+        if SimpleParser.isStatusAck(p) {
+            return "状态码 0x02（Mono 机型拒绝 holder 命令）"
+        }
+        return "已应答 \(p.count) 字节，字段待定"
+    }
+
+    /// 记录存储扫描：官方 App 在 p4m3g2 / ILUMA One 上取抽吸数据走的就是这条路。
+    /// 先按记录类型探一遍（同一 cmd 0x00D，只换载荷首字节），命中后再翻序号。
+    private func scanRecords() async {
+        if scanning { return }
+        scanning = true
+        defer { scanning = false }
+        recordLines = []
+        guard ble.scpReady else {
+            recordLines = ["SCP 控制特征还没订阅好，先断开重连。"]
+            return
+        }
+
+        var hitType: UInt8?
+        for type in [RecordStore.puffType] + RecordStore.otherTypes {
+            let cmd = RecordStore.frame(type: type, index: 0)
+            guard let data = await askAny(
+                [cmd],
+                note: String(format: "记录 类型 0x%02X 序号 0", Int(type)),
+                timeout: 0.9
+            ) else { continue }
+            guard let frame = SCPFrame(data) else { continue }
+            let p = frame.payload
+
+            recordLines.append(String(format: "类型 0x%02X → %@", Int(type), frame.summary))
+            recordLines.append("  HEX: \(PayloadScan.hex(p))")
+            if SimpleParser.isStatusAck(p) {
+                recordLines.append("  状态码 0x02（拒绝）")
+                continue
+            }
+            for line in RecordStore.describe(p) { recordLines.append("  \(line)") }
+            if hitType == nil, p.count >= 4 { hitType = type }
+        }
+
+        guard let type = hitType else {
+            recordLines.append("所有记录类型都没给出实质数据。")
+            return
+        }
+
+        recordLines.append(String(format: "—— 类型 0x%02X 按序号翻页 ——", Int(type)))
+        for index in 1..<12 {
+            let cmd = RecordStore.frame(type: type, index: UInt16(index))
+            guard let data = await askAny(
+                [cmd],
+                note: String(format: "记录 类型 0x%02X 序号 %d", Int(type), index),
+                timeout: 0.9
+            ) else {
+                recordLines.append("#\(index)：无应答，停止")
+                break
+            }
+            guard let frame = SCPFrame(data) else { continue }
+            let p = frame.payload
+            if SimpleParser.isStatusAck(p) {
+                recordLines.append("#\(index)：状态码 0x02，停止")
+                break
+            }
+            recordLines.append(
+                "#\(index)：\(PayloadScan.hex(p))｜\(RecordStore.describe(p).joined(separator: "，"))"
+            )
+        }
+    }
+
+    private func refresh() async {        if refreshing { return }
         refreshing = true
         defer { refreshing = false }
         rawFrames = []
         diagLines = []
         gotLife = false
         gotUsage = false
+        lifeNote = nil
+        usageNote = nil
         refreshError = ""
         guard ble.scpReady else {
             refreshError = "SCP 控制特征尚未订阅成功，请断开重连后再试。"
@@ -516,11 +610,13 @@ struct DataTab: View {
         if let f = await askAny(RawRead.telemetry, note: "生命数据 0x86") {
             dframes.append(f)
             gotLife = true
+            lifeNote = replyNote(f)
             appendPayloadLine("生命数据", f)
         }
         if let f = await askAny(RawRead.usageDays, note: "使用记录 0x8B") {
             dframes.append(f)
             gotUsage = true
+            usageNote = replyNote(f)
             appendPayloadLine("使用记录", f)
         }
         diagnostics = DiagnosticsParser.parse(dframes)
