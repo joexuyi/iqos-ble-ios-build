@@ -249,8 +249,9 @@ struct ControlTab: View {
                 Button {
                     run {
                         let frame = try await ble.request(Cmd.loadBrightness, note: "读取亮度")
-                        let isHigh = try SimpleParser.brightness(frame)
-                        ble.addLog(.info, bytes: frame.hexString, note: "亮度: \(isHigh ? "高" : "低")")
+                        let level = try SimpleParser.brightness(frame)
+                        let text = level.map { $0 ? "高" : "低" } ?? "未知（设备只回状态码）"
+                        ble.addLog(.info, bytes: frame.hexString, note: "亮度: \(text)")
                     }
                 } label: {
                     Label("读取亮度", systemImage: "arrow.down.circle")
@@ -395,7 +396,11 @@ struct DataTab: View {
     private func ask(_ command: [UInt8], note: String) async -> Data? {
         do {
             let frame = try await ble.request(command, note: note)
-            rawFrames.append("\(note): \(frame.hexString)")
+            if let parsed = SCPFrame(frame) {
+                rawFrames.append("\(note): \(parsed.hex)（\(parsed.summary)）")
+            } else {
+                rawFrames.append("\(note): \(frame.hexString)（CRC 校验失败）")
+            }
             return frame
         } catch {
             rawFrames.append("\(note): 失败 — \(error.localizedDescription)")
