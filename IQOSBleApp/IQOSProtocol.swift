@@ -127,16 +127,44 @@ enum Cmd {
     static let loadAutoStart: [UInt8] = [0x00, 0xC9, 0x07, 0x24, 0x01, 0x00, 0x00, 0x00, 0x22]
 }
 
+// MARK: - Response frame matching
+
+/// 设备会主动推送遥测/电量通知，request() 不能简单地取"下一条通知"。
+/// 用命令对应的响应帧头（bytes[2...]）过滤，跳过无关帧。
+enum ResponseFrame {
+    static func pattern(for command: [UInt8]) -> [UInt8]? {
+        if command == Cmd.loadBrightness { return [0x86, 0x23] }
+        if command == Cmd.loadTelemetry { return [0x90, 0x22] }
+        if command == Cmd.loadTimestamp { return [0x80, 0x02] }
+        if command == Cmd.loadBatteryVoltage { return [0x88, 0x21] }
+        if command == Cmd.loadStickFirmware || command == Cmd.loadHolderFirmware { return [0x88, 0x00] }
+        if command == Cmd.loadProductNumber || command == Cmd.loadHolderProductNumber { return [0x88, 0x03] }
+        if command == Cmd.loadVibrationSettings { return [0x84, 0x23] }
+        if command == Cmd.loadFlexPuff { return [0x85, 0x22] }
+        if command == Cmd.loadFlexBattery { return [0x84, 0x25] }
+        if command == Cmd.loadPauseMode { return [0x87, 0x24, 0x02] }
+        if command == Cmd.loadAutoStart { return [0x87, 0x24, 0x01] }
+        return nil
+    }
+
+    static func matches(_ frame: [UInt8], pattern: [UInt8]) -> Bool {
+        guard frame.count >= 2 + pattern.count else { return false }
+        return Array(frame[2..<(2 + pattern.count)]) == pattern
+    }
+}
+
 // MARK: - Parsers
 
 enum ParseError: LocalizedError {
     case tooShort(String)
-    case header(String)
+    case header(String, [UInt8])
     case unknown(String)
     var errorDescription: String? {
         switch self {
         case .tooShort(let s): return "帧太短: \(s)"
-        case .header(let s): return "帧头不匹配: \(s)"
+        case .header(let s, let actual):
+            let hex = actual.prefix(10).map { String(format: "%02X", Int($0)) }.joined(separator: " ")
+            return "帧头不匹配: \(s)｜实际收到: \(hex)"
         case .unknown(let s): return "未知值: \(s)"
         }
     }
@@ -188,12 +216,14 @@ enum DiagnosticsParser {
     }
 }
 
+/// 响应帧的 bytes[2..4] 是真正的命令标识；bytes[1] 是通道字节
+/// （0xC0=stick/直连、0x08=holder、0x90=Flex），会随机型/固件变化，不能写死。
 enum SimpleParser {
     static func brightness(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
         guard b.count >= 9 else { throw ParseError.tooShort("亮度帧") }
-        guard b[0] == 0x00 && b[1] == 0xC0 && b[2] == 0x86 && b[3] == 0x23 else {
-            throw ParseError.header("亮度帧")
+        guard b[0] == 0x00 && b[2] == 0x86 && b[3] == 0x23 else {
+            throw ParseError.header("亮度帧", Array(b))
         }
         if b[4] == 0x64 { return true }   // high
         if b[4] == 0x1E { return false }  // low
@@ -203,19 +233,19 @@ enum SimpleParser {
     static func firmware(_ d: Data, holder: Bool) throws -> String {
         let b = [UInt8](d)
         guard b.count >= 10 else { throw ParseError.tooShort("固件帧") }
-        let expected1: UInt8 = holder ? 0x08 : 0xC0
-        guard b[0] == 0x00 && b[1] == expected1 && b[2] == 0x88 && b[3] == 0x00 else {
-            throw ParseError.header("固件帧")
+        guard b[0] == 0x00 && b[2] == 0x88 && b[3] == 0x00 else {
+            throw ParseError.header("固件帧", Array(b))
         }
         return "v\(b[6]).\(b[7]).\(b[8]).\(b[9])"
     }
 
     static func productNumber(_ d: Data, holder: Bool) throws -> String {
         let b = [UInt8](d)
-        let prefix: [UInt8] = holder ? [0x00, 0x08, 0x88, 0x03] : [0x00, 0xC0, 0x88, 0x03]
-        guard b.count >= prefix.count else { throw ParseError.tooShort("产品号帧") }
-        guard Array(b[0..<prefix.count]) == prefix else { throw ParseError.header("产品号帧") }
-        let payload: [UInt8] = holder ? Array(b[4...]) : Array(b[4..<(b.count - 1)])
+        guard b.count >= 5 else { throw ParseError.tooShort("产品号帧") }
+        guard b[0] == 0x00 && b[2] == 0x88 && b[3] == 0x03 else {
+            throw ParseError.header("产品号帧", Array(b))
+        }
+        let payload: [UInt8] = Array(b[4..<(b.count - 1)])
         return payload.map { byte in
             (byte >= 0x20 && byte < 0x7F) ? Character(UnicodeScalar(byte)) : "."
         }.map(String.init).joined()
@@ -224,8 +254,8 @@ enum SimpleParser {
     static func flexPuff(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
         guard b.count >= 9 else { throw ParseError.tooShort("FlexPuff 帧") }
-        guard b[0] == 0x00 && b[1] == 0x90 && b[2] == 0x85 && b[3] == 0x22 && b[4] == 0x03 else {
-            throw ParseError.header("FlexPuff 帧")
+        guard b[0] == 0x00 && b[2] == 0x85 && b[3] == 0x22 && b[4] == 0x03 else {
+            throw ParseError.header("FlexPuff 帧", Array(b))
         }
         if b[5] == 0x01 { return true }
         if b[5] == 0x00 { return false }
@@ -235,8 +265,8 @@ enum SimpleParser {
     static func autoStart(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
         guard b.count >= 9 else { throw ParseError.tooShort("AutoStart 帧") }
-        guard b[0] == 0x00 && b[1] == 0x08 && b[2] == 0x87 && b[3] == 0x24 && b[4] == 0x01 else {
-            throw ParseError.header("AutoStart 帧")
+        guard b[0] == 0x00 && b[2] == 0x87 && b[3] == 0x24 && b[4] == 0x01 else {
+            throw ParseError.header("AutoStart 帧", Array(b))
         }
         if b[5] == 0x01 { return true }
         if b[5] == 0x00 { return false }
@@ -246,8 +276,8 @@ enum SimpleParser {
     static func flexBattery(_ d: Data) throws -> Bool {
         let b = [UInt8](d)
         guard b.count >= 9 else { throw ParseError.tooShort("FlexBattery 帧") }
-        guard b[0] == 0x00 && b[1] == 0x08 && b[2] == 0x84 && b[3] == 0x25 else {
-            throw ParseError.header("FlexBattery 帧")
+        guard b[0] == 0x00 && b[2] == 0x84 && b[3] == 0x25 else {
+            throw ParseError.header("FlexBattery 帧", Array(b))
         }
         if b[4] == 0x01 { return true }  // eco
         if b[4] == 0x00 { return false } // performance
@@ -257,8 +287,8 @@ enum SimpleParser {
     static func vibration(_ d: Data) throws -> (heating: Bool, starting: Bool, puffEnd: Bool, manualEnd: Bool) {
         let b = [UInt8](d)
         guard b.count >= 9 else { throw ParseError.tooShort("振动帧") }
-        guard b[0] == 0x00 && b[1] == 0x08 && b[2] == 0x84 && b[3] == 0x23 else {
-            throw ParseError.header("振动帧")
+        guard b[0] == 0x00 && b[2] == 0x84 && b[3] == 0x23 else {
+            throw ParseError.header("振动帧", Array(b))
         }
         return (
             heating: (b[6] & 0x01) != 0,
