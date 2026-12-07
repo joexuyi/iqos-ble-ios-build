@@ -45,10 +45,10 @@ final class BLEManager: NSObject, ObservableObject {
     private var peripheralDelegate: BLEPeripheralDelegate?
     private var responseContinuation: CheckedContinuation<Data, Error>?
     private var responseTimeoutTask: Task<Void, Never>?
+    // 串行命令通道：awaitingResponse 表示通道被占用；后来的 request 排队而不是报 busy。
     private var awaitingResponse = false
-    private var expectedPattern: [UInt8]?
-    private var collectedFrames: [Data] = []   // all SCP notifications during this request
-    private let responseLock = NSLock()
+    private var slotWaiters: [CheckedContinuation<Void, Error>] = []
+    private var collectedFrames: [Data] = []
     private var connectTimeoutTask: Task<Void, Never>?
     private var pendingPeripheral: CBPeripheral?
     private var advertisedNames: [UUID: String] = [:]
@@ -134,6 +134,11 @@ final class BLEManager: NSObject, ObservableObject {
     func disconnect() {
         responseContinuation?.resume(throwing: BLEError.disconnected)
         responseContinuation = nil
+        for waiter in slotWaiters { waiter.resume(throwing: BLEError.disconnected) }
+        slotWaiters = []
+        awaitingResponse = false
+        responseTimeoutTask?.cancel()
+        responseTimeoutTask = nil
         if let p = connectedPeripheral { central.cancelPeripheralConnection(p) }
         clearConnectState()
         connectedPeripheral = nil
@@ -147,29 +152,45 @@ final class BLEManager: NSObject, ObservableObject {
 
     // MARK: - IO primitives
 
+    /// 取得串行命令通道。忙时不报错，排队等待，避免 TabView 切换导致的并发刷新全部失败。
+    private func acquireSlot() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            if awaitingResponse {
+                slotWaiters.append(continuation)
+            } else {
+                awaitingResponse = true
+                continuation.resume()
+            }
+        }
+    }
+
+    private func releaseSlot() {
+        if !slotWaiters.isEmpty {
+            let next = slotWaiters.removeFirst()
+            next.resume() // 通道继续占用，交给下一个等待者
+        } else {
+            awaitingResponse = false
+        }
+    }
+
     /// Write a command and wait for the next SCP notification frame.
     func request(_ command: [UInt8], note: String = "") async throws -> Data {
         guard let peripheral = connectedPeripheral, let scp = scpCharacteristic else {
             throw BLEError.notConnected
         }
+        try await acquireSlot()
+        defer { releaseSlot() }
+
         let data = Data(command)
         addLog(.tx, bytes: data.hexString, note: note)
 
         return try await withCheckedThrowingContinuation { continuation in
-            responseLock.lock()
-            if awaitingResponse {
-                responseLock.unlock()
-                continuation.resume(throwing: BLEError.busy)
-                return
-            }
-            awaitingResponse = true
             responseContinuation = continuation
-            expectedPattern = ResponseFrame.pattern(for: command)
             collectedFrames = []
-            responseLock.unlock()
 
+            responseTimeoutTask?.cancel()
             responseTimeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 3_000_000_000) // 3s
+                try? await Task.sleep(nanoseconds: 1_500_000_000) // 1.5s（设备实测 75ms 应答）
                 guard let self else { return }
                 await self.timeoutResponse()
             }
@@ -279,29 +300,20 @@ final class BLEManager: NSObject, ObservableObject {
         }
 
         if characteristic.uuid == GATT.scpControlCharacteristic {
-            let bytes = [UInt8](data)
-            responseLock.lock()
-            guard awaitingResponse, let continuation = responseContinuation else {
-                responseLock.unlock()
+            // 真机固件（IQOS 4.1M / v145.6.0）的响应帧头与旧版 Rust 常量不同：
+            // 实际观测到 [0x90,0x0A] / [0xB0,0x04]，而非 [0x90,0x22] / [0x80,0x02]。
+            // 因此不再按帧头过滤：设备对每个请求只回一帧（实测 ~75ms），
+            // 收到第一帧即视为响应，交由解析器按结构宽松识别。
+            guard let continuation = responseContinuation else {
+                addLog(.rx, bytes: data.hexString, note: "未请求的 SCP 通知（已忽略）")
                 return
             }
-            // 记录所有通知。匹配当前命令的立即返回；不匹配的先暂存，
-            // 超时后兜底返回最近一帧，避免真响应因位置差异被丢弃而超时。
-            if let pattern = expectedPattern, ResponseFrame.matches(bytes, pattern: pattern) {
-                awaitingResponse = false
-                responseContinuation = nil
-                expectedPattern = nil
-                collectedFrames = []
-                responseLock.unlock()
-                responseTimeoutTask?.cancel()
-                responseTimeoutTask = nil
-                addLog(.rx, bytes: data.hexString, note: "响应匹配")
-                continuation.resume(returning: data)
-            } else {
-                collectedFrames.append(data)
-                addLog(.rx, bytes: data.hexString, note: "暂存待匹配通知")
-                responseLock.unlock()
-            }
+            responseContinuation = nil
+            collectedFrames.append(data)
+            responseTimeoutTask?.cancel()
+            responseTimeoutTask = nil
+            addLog(.rx, bytes: data.hexString, note: "响应帧")
+            continuation.resume(returning: data)
         }
     }
 
@@ -315,26 +327,10 @@ final class BLEManager: NSObject, ObservableObject {
     }
 
     private func timeoutResponse() {
-        responseLock.lock()
-        if awaitingResponse, let continuation = responseContinuation {
-            awaitingResponse = false
-            responseContinuation = nil
-            expectedPattern = nil
-            let frames = collectedFrames
-            collectedFrames = []
-            responseLock.unlock()
-            // 兜底：如果有收到任何通知，交给解析器判断（它会对不认识的帧静默跳过），
-            // 而不是直接超时。这样即使帧头位置不同也能拿到数据。
-            if let last = frames.last {
-                addLog(.info, bytes: last.hexString, note: "未精确匹配，兜底交付最后一帧给解析器")
-                continuation.resume(returning: last)
-            } else {
-                addLog(.error, bytes: "", note: "等待响应超时（未收到任何通知）")
-                continuation.resume(throwing: BLEError.timeout)
-            }
-        } else {
-            responseLock.unlock()
-        }
+        guard let continuation = responseContinuation else { return }
+        responseContinuation = nil
+        addLog(.error, bytes: "", note: "等待响应超时（1.5s 内未收到 SCP 通知）")
+        continuation.resume(throwing: BLEError.timeout)
     }
 
     func addLog(_ direction: LogEntry.Direction, bytes: String, note: String) {
