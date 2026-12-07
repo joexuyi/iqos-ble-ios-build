@@ -419,13 +419,8 @@ struct DataTab: View {
             return
         }
 
-        // 诊断：逐条命令，各自收集（遥测要设备现取数，给足 2.5s）
-        var dframes: [Data] = []
-        for command in Cmd.diagnosisSequence {
-            if let f = await ask(command, note: "诊断", timeout: 2.5) { dframes.append(f) }
-        }
-        diagnostics = DiagnosticsParser.parse(dframes)
-
+        // 顺序很重要：先读设备一定会应答的项（固件 / 产品号 / 设置 / 电压），
+        // 把可能不应答的诊断项放在最后，避免它们拖慢甚至带坏前面的稳定项。
         if let f = await ask(Cmd.loadStickFirmware, note: "固件") {
             firmware = (try? SimpleParser.firmware(f, holder: false)) ?? "解析失败"
         }
@@ -447,6 +442,19 @@ struct DataTab: View {
                 vib.puffEnd ? "抽吸结束" : "", vib.manualEnd ? "手动结束" : "",
             ].filter { !$0.isEmpty }.joined(separator: " / ")
         }
+
+        // 诊断项：该固件可能不对这几条命令应答，放最后并缩短超时
+        var dframes: [Data] = []
+        if let f = await ask(Cmd.loadBatteryVoltage, note: "电池电压", timeout: 1.2) {
+            dframes.append(f)
+        }
+        if let f = await ask(Cmd.loadTelemetry, note: "遥测", timeout: 1.5) {
+            dframes.append(f)
+        }
+        if let f = await ask(Cmd.loadTimestamp, note: "使用天数", timeout: 1.2) {
+            dframes.append(f)
+        }
+        diagnostics = DiagnosticsParser.parse(dframes)
 
         let failed = rawFrames.filter { $0.contains("失败") }.count
         refreshError = failed > 0 ? "\(failed) 项读取失败，详见下方原始响应帧。" : ""
