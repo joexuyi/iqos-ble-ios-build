@@ -63,11 +63,11 @@ enum DeviceModel: String, CaseIterable {
 
 enum Cmd {
     // Diagnostics
-    // 注意：尾字节是 CRC-8（poly 0x07，覆盖 bytes[2..n-2]）。Rust 上游这两条常量
-    // 的尾字节写错了（0xD6 / 0xEF），设备 CRC 校验不过会静默丢弃整条命令，
-    // 所以诊断一直超时。这里已按同一算法重算：0x2C / 0xE2。
-    static let loadTelemetry: [UInt8] = [0x00, 0xC9, 0x10, 0x02, 0x01, 0x01, 0x75, 0x2C]
-    static let loadTimestamp: [UInt8] = [0x00, 0xC0, 0x10, 0x02, 0x00, 0x04, 0x38, 0xE2]
+    // 遥测 / 使用天数不再写死字节：上游（hauntedfail/iqos，Rust）那两条是 IQOS 3
+    // 老协议的 0x10/0x02，本机固件根本没有这条命令；而且按官方 SDK 的帧头规则
+    // 0x10 的含义是「E=4，后面 16 字节载荷」，实际只发了 2 字节，
+    // 设备按帧长不符直接丢弃 —— 这才是「等待设备响应超时」的真正原因。
+    // 现在改用官方 SDK 的 P4/ILUMA 命令号现场拼帧，见 SDKCommand / RawRead。
     static let loadBatteryVoltage: [UInt8] = [0x00, 0xC0, 0x00, 0x21, 0xE7]
 
     // Brightness
@@ -125,6 +125,67 @@ enum Cmd {
     static let autoStartEnable: [UInt8] = [0x00, 0xC9, 0x47, 0x24, 0x01, 0x01, 0x00, 0x00, 0x3F]
     static let autoStartDisable: [UInt8] = [0x00, 0xC9, 0x47, 0x24, 0x01, 0x00, 0x00, 0x00, 0x54]
     static let loadAutoStart: [UInt8] = [0x00, 0xC9, 0x07, 0x24, 0x01, 0x00, 0x00, 0x00, 0x22]
+}
+
+// MARK: - 官方 SDK 帧编码（从 libiqos-core-multiplatform.so 逆出）
+
+/// 一帧 = [00][地址][header0][header1][载荷 4×E][CRC8]
+///   header0 = 0x40(写) | E<<2 | (cmd & 0x03)
+///   header1 = (cmd >> 2) & 0x3F
+///   E = 载荷长度 / 4（0 = 无载荷，1 = 4 字节参数）
+///
+/// 这个编码由 4 条真机已验证帧逐字节反推，全部能复现：
+///   cmd 0x084 @0xC0            → 00 C0 00 21 E7   电池电压
+///   cmd 0x08E @0xC0            → 00 C0 02 23 C3   读亮度
+///   cmd 0x08C @0xC9            → 00 C9 00 23 E9   读振动
+///   cmd 0x093 @0xC9 param 1    → 00 C9 07 24 01 00 00 00 22   读自动启动
+enum SCPBuild {
+    static func frame(cmd: UInt16, address: UInt8, param: UInt32? = nil, write: Bool = false) -> [UInt8] {
+        let e: UInt8 = param == nil ? 0 : 1
+        var out: [UInt8] = [
+            0x00,
+            address,
+            (write ? 0x40 : 0x00) | (e << 2) | UInt8(cmd & 0x03),
+            UInt8((cmd >> 2) & 0x3F),
+        ]
+        if let p = param {
+            out += [
+                UInt8(p & 0xFF), UInt8((p >> 8) & 0xFF),
+                UInt8((p >> 16) & 0xFF), UInt8((p >> 24) & 0xFF),
+            ]
+        }
+        out.append(0x00)                       // 占位，由 normalize 重算 CRC8
+        return SCPFrame.normalize(out)
+    }
+}
+
+/// 命令号直接取自 libiqos-core-multiplatform.so 里 call_impl 的实参
+/// （w1 = cmd<<16 | param），不是猜的：
+///   "Get Holder Life Data"            @0x2347c → cmd 0x086, param 1
+///   "Get Holder Battery Status"        @0x23adc → cmd 0x083, param 1
+///   "Read extended holder Usage Data"  @0x24fe4 → cmd 0x08B, param 1
+enum SDKCommand: UInt16 {
+    case holderLifeData = 0x086
+    case holderBatteryStatus = 0x083
+    case extendedUsageData = 0x08B
+}
+
+/// 两条诊断读的候选帧链：地址 0xC0（机身）/ 0xC9（转发到加热棒）、
+/// 带/不带 4 字节参数各来一条，谁先应答就用谁，结果写进诊断页。
+/// 只发「读」命令，不带 0x40 写标志，不会改动设备任何状态。
+enum RawRead {
+    static let telemetry: [[UInt8]] = [
+        SCPBuild.frame(cmd: SDKCommand.holderLifeData.rawValue, address: 0xC0, param: 1),
+        SCPBuild.frame(cmd: SDKCommand.holderLifeData.rawValue, address: 0xC9, param: 1),
+        SCPBuild.frame(cmd: SDKCommand.holderLifeData.rawValue, address: 0xC0),
+        SCPBuild.frame(cmd: SDKCommand.extendedUsageData.rawValue, address: 0xC0, param: 1),
+    ]
+    static let usageDays: [[UInt8]] = [
+        SCPBuild.frame(cmd: SDKCommand.extendedUsageData.rawValue, address: 0xC0, param: 1),
+        SCPBuild.frame(cmd: SDKCommand.extendedUsageData.rawValue, address: 0xC9, param: 1),
+        SCPBuild.frame(cmd: SDKCommand.extendedUsageData.rawValue, address: 0xC0),
+        SCPBuild.frame(cmd: SDKCommand.holderLifeData.rawValue, address: 0xC0, param: 1),
+    ]
 }
 
 // MARK: - SCP 帧（两种帧族，均按真机字节反推并用 CRC 验证）
@@ -246,8 +307,15 @@ struct ResponseKey {
     let bases: [UInt8]
     /// 期望类型；nil = 该功能的类型字节不稳定，只看基码。
     let type: UInt8?
+    /// 宽松模式：命令号/字段还不确定时，不按基码过滤，把窗口内最后一帧交上去。
+    /// 请求通道是串行的，同一时刻只有一条命令在飞，所以不会串台。
+    var permissive: Bool = false
+
+    /// 未知命令用：有帧就收，等 250ms 稳定后取最后一帧。
+    static let any = ResponseKey(bases: [], type: nil, permissive: true)
 
     func matches(_ frame: SCPFrame) -> Bool {
+        if permissive { return true }
         guard bases.contains(frame.base) else { return false }
         guard let type, let frameType = frame.type else { return true }
         return frameType == type
@@ -284,6 +352,27 @@ struct ResponseKey {
             // 写类命令只回 ACK：0x44→0xE4、0x45→0xE5、0x46→0xE6、0x47→0xE7
             return ResponseKey(bases: [cmd & 0x5F], type: type)
         }
+    }
+}
+
+// MARK: - 载荷速览（字段未定时用）
+
+/// 官方固件给的载荷结构还没对齐（同一字段在不同固件上会漂移），
+/// 所以这两条读只做「如实呈现」：原始字节 + 16 位小端字列表，
+/// 由读数对照官方 App 的数字来定字段偏移，不在这里编数值。
+enum PayloadScan {
+    static func hex(_ bytes: [UInt8]) -> String {
+        bytes.map { String(format: "%02X", Int($0)) }.joined(separator: " ")
+    }
+
+    static func words(_ bytes: [UInt8], limit: Int = 10) -> String {
+        var out: [String] = []
+        var i = 0
+        while i + 1 < bytes.count && out.count < limit {
+            out.append(String(UInt16(bytes[i]) | (UInt16(bytes[i + 1]) << 8)))
+            i += 2
+        }
+        return out.joined(separator: " / ")
     }
 }
 

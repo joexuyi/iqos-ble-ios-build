@@ -181,7 +181,9 @@ final class BLEManager: NSObject, ObservableObject {
     }
 
     /// 发一条命令并等待匹配的响应帧。
-    func request(_ command: [UInt8], note: String = "", timeout: Double = 1.8) async throws -> Data {
+    /// permissive = 命令号尚未最终确认时用：通道串行，只要窗口内来了帧就认，
+    /// 交最后一帧（不按基码过滤），避免「其实应答了但被判成不匹配」。
+    func request(_ command: [UInt8], note: String = "", timeout: Double = 1.8, permissive: Bool = false) async throws -> Data {
         guard let peripheral = connectedPeripheral, let scp = scpCharacteristic else {
             throw BLEError.notConnected
         }
@@ -202,9 +204,9 @@ final class BLEManager: NSObject, ObservableObject {
             addLog(.info, bytes: "", note: "命令尾校验字节有误，已修正 \(old) → \(new)")
         }
 
-        let key = ResponseKey.forCommand(normalized)
+        let key = permissive ? ResponseKey.any : ResponseKey.forCommand(normalized)
         if let key = key {
-            addLog(.info, bytes: "", note: "期望响应 \(key.label)")
+            addLog(.info, bytes: "", note: permissive ? "宽松匹配：本次窗口内任意 SCP 帧都认" : "期望响应 \(key.label)")
         }
 
         return try await withCheckedThrowingContinuation { continuation in
@@ -262,6 +264,11 @@ final class BLEManager: NSObject, ObservableObject {
 
     private func resolveGrace(id: UUID) {
         guard let p = pending, p.id == id else { return }
+        if p.key?.permissive == true, let last = p.frames.last {
+            addLog(.info, bytes: last.hexString, note: "宽松匹配交付最后一帧")
+            finishPending(returning: last)
+            return
+        }
         // 只接受基码匹配的帧；基码不符的直接放弃，交给硬超时报失败，
         // 绝不把别人的帧当作本条的结果。
         guard let chosen = p.frames.first(where: { data in
@@ -411,6 +418,13 @@ final class BLEManager: NSObject, ObservableObject {
 
         p.frames.append(data)
         pending = p
+
+        // 宽松模式：可能一帧、也可能被拆成几帧推送，等 250ms 稳定后取最后一帧。
+        if p.key?.permissive == true {
+            addLog(.rx, bytes: frame.hex, note: "候选响应（\(frame.summary)）")
+            scheduleGrace(id: p.id)
+            return
+        }
 
         if p.key?.matches(frame) ?? true {
             addLog(.rx, bytes: frame.hex, note: "响应匹配（\(frame.summary)）")

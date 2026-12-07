@@ -329,6 +329,9 @@ struct DataTab: View {
     @State private var autoStart: Bool?
     @State private var vibration: String = "--"
     @State private var rawFrames: [String] = []
+    @State private var diagLines: [String] = []
+    @State private var gotLife = false
+    @State private var gotUsage = false
     @State private var refreshError: String = ""
     @State private var refreshing = false
 
@@ -345,8 +348,16 @@ struct DataTab: View {
             }
 
             Section("诊断数据") {
-                InfoRow(title: "累计抽吸数", value: diagnostics?.totalPuffs.map(String.init) ?? "--")
-                InfoRow(title: "使用天数", value: diagnostics?.daysUsed.map(String.init) ?? "--")
+                InfoRow(
+                    title: "累计抽吸数",
+                    value: diagnostics?.totalPuffs.map(String.init)
+                        ?? (gotLife ? "已应答，字段待定（见下方载荷）" : "--")
+                )
+                InfoRow(
+                    title: "使用天数",
+                    value: diagnostics?.daysUsed.map(String.init)
+                        ?? (gotUsage ? "已应答，字段待定（见下方载荷）" : "--")
+                )
                 InfoRow(title: "电池电压", value: diagnostics?.batteryVoltage.map { String(format: "%.3f V", $0) } ?? "--")
                 InfoRow(title: "GATT 电量", value: ble.batteryPercent.map { "\($0)%" } ?? "--")
             }
@@ -370,6 +381,14 @@ struct DataTab: View {
             if !refreshError.isEmpty {
                 Section("读取错误") {
                     Text(refreshError).font(.caption).foregroundStyle(.red)
+                }
+            }
+
+            if !diagLines.isEmpty {
+                Section("诊断载荷（如实呈现，未做过拟合）") {
+                    ForEach(diagLines, id: \.self) { line in
+                        Text(line).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    }
                 }
             }
 
@@ -408,11 +427,56 @@ struct DataTab: View {
         }
     }
 
+    /// 候选帧链：一条不应答就换下一条（地址 / 参数不同），全都不应才判失败。
+    /// 只发「读」命令，不带写标志，不会改动设备状态。
+    private func askAny(_ candidates: [[UInt8]], note: String, timeout: Double = 0.85) async -> Data? {
+        for (index, command) in candidates.enumerated() {
+            do {
+                let frame = try await ble.request(
+                    command,
+                    note: "\(note) 候选 \(index + 1)/\(candidates.count)",
+                    timeout: timeout,
+                    permissive: true
+                )
+                if let parsed = SCPFrame(frame) {
+                    rawFrames.append("\(note): \(parsed.hex)（命中候选 \(index + 1)，\(parsed.summary)）")
+                } else {
+                    rawFrames.append("\(note): \(frame.hexString)（CRC 校验失败）")
+                }
+                return frame
+            } catch {
+                continue
+            }
+        }
+        rawFrames.append("\(note): 失败 — \(candidates.count) 条候选命令均无应答")
+        return nil
+    }
+
+    private func appendPayloadLine(_ title: String, _ data: Data) {
+        guard let frame = SCPFrame(data) else {
+            diagLines.append("\(title): \(data.hexString)（CRC 校验失败）")
+            return
+        }
+        let p = frame.payload
+        diagLines.append("\(title)：\(frame.summary)")
+        if p.isEmpty {
+            diagLines.append("  载荷为空")
+            return
+        }
+        diagLines.append("  HEX: \(PayloadScan.hex(p))")
+        if p.count >= 2 {
+            diagLines.append("  u16: \(PayloadScan.words(p))")
+        }
+    }
+
     private func refresh() async {
         if refreshing { return }
         refreshing = true
         defer { refreshing = false }
         rawFrames = []
+        diagLines = []
+        gotLife = false
+        gotUsage = false
         refreshError = ""
         guard ble.scpReady else {
             refreshError = "SCP 控制特征尚未订阅成功，请断开重连后再试。"
@@ -443,16 +507,21 @@ struct DataTab: View {
             ].filter { !$0.isEmpty }.joined(separator: " / ")
         }
 
-        // 诊断项：该固件可能不对这几条命令应答，放最后并缩短超时
+        // 诊断项：改用官方 SDK 的 P4/ILUMA 命令号现场拼帧（见 RawRead），
+        // 每条走候选链，谁先应答用谁；应答只做如实呈现。
         var dframes: [Data] = []
         if let f = await ask(Cmd.loadBatteryVoltage, note: "电池电压", timeout: 1.2) {
             dframes.append(f)
         }
-        if let f = await ask(Cmd.loadTelemetry, note: "遥测", timeout: 1.5) {
+        if let f = await askAny(RawRead.telemetry, note: "生命数据 0x86") {
             dframes.append(f)
+            gotLife = true
+            appendPayloadLine("生命数据", f)
         }
-        if let f = await ask(Cmd.loadTimestamp, note: "使用天数", timeout: 1.2) {
+        if let f = await askAny(RawRead.usageDays, note: "使用记录 0x8B") {
             dframes.append(f)
+            gotUsage = true
+            appendPayloadLine("使用记录", f)
         }
         diagnostics = DiagnosticsParser.parse(dframes)
 
