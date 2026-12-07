@@ -17,6 +17,8 @@ final class BLEManager: NSObject, ObservableObject {
     @Published private(set) var rssi: Int = 0
     @Published var log: [LogEntry] = []
     @Published var lastError: String?
+    @Published private(set) var connectingName: String?
+    @Published private(set) var connectionPhase: String = ""
 
     struct DeviceInfo {
         var modelNumber: String?
@@ -44,6 +46,8 @@ final class BLEManager: NSObject, ObservableObject {
     private var responseTimeoutTask: Task<Void, Never>?
     private var awaitingResponse = false
     private let responseLock = NSLock()
+    private var connectTimeoutTask: Task<Void, Never>?
+    private var pendingPeripheral: CBPeripheral?
 
     nonisolated override init() {
         super.init()
@@ -54,7 +58,7 @@ final class BLEManager: NSObject, ObservableObject {
 
     func startScan() {
         guard central.state == .poweredOn else {
-            lastError = "蓝牙未开启或权限未授权"
+            lastError = "蓝牙未开启或权限未授权（当前状态：\(central.state.rawValue)）"
             return
         }
         discovered.removeAll()
@@ -70,17 +74,46 @@ final class BLEManager: NSObject, ObservableObject {
 
     func connect(_ peripheral: CBPeripheral) {
         stopScan()
+        pendingPeripheral = peripheral
+        connectingName = peripheral.name ?? "未知设备"
+        connectionPhase = "发起连接"
+        lastError = nil
         let delegate = BLEPeripheralDelegate(owner: self)
         peripheralDelegate = delegate
         peripheral.delegate = delegate
         central.connect(peripheral, options: nil)
         addLog(.info, bytes: "", note: "正在连接 \(peripheral.name ?? "未知设备")")
+
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard let self else { return }
+            await self.onConnectTimeout()
+        }
+    }
+
+    private func onConnectTimeout() {
+        guard connectedPeripheral == nil, let p = pendingPeripheral else { return }
+        central.cancelPeripheralConnection(p)
+        pendingPeripheral = nil
+        connectingName = nil
+        connectionPhase = ""
+        handleFailure("连接超时：12 秒内未建立连接。请确认设备未被官方 App 占用，且已开机并靠近手机。")
+    }
+
+    private func clearConnectState() {
+        connectTimeoutTask?.cancel()
+        connectTimeoutTask = nil
+        pendingPeripheral = nil
+        connectingName = nil
+        connectionPhase = ""
     }
 
     func disconnect() {
         responseContinuation?.resume(throwing: BLEError.disconnected)
         responseContinuation = nil
         if let p = connectedPeripheral { central.cancelPeripheralConnection(p) }
+        clearConnectState()
         connectedPeripheral = nil
         scpCharacteristic = nil
         batteryCharacteristic = nil
@@ -153,25 +186,38 @@ final class BLEManager: NSObject, ObservableObject {
     // MARK: - Callback entry points (called from BLEPeripheralDelegate)
 
     func handleConnected(_ peripheral: CBPeripheral) {
+        clearConnectState()
         connectedPeripheral = peripheral
+        connectionPhase = "发现服务"
+        addLog(.info, bytes: "", note: "连接成功，开始发现服务")
         peripheral.discoverServices(nil)
     }
 
     func handleServices(_ services: [CBService]) {
+        let found = services.map { $0.uuid.uuidString }.joined(separator: ", ")
+        connectionPhase = "发现服务（\(services.count) 个）"
+        addLog(.info, bytes: "", note: "服务列表: \(found)")
+        var matched = false
         for service in services {
-            if service.uuid == GATT.coreService {
-                connectedPeripheral?.discoverCharacteristics(nil, for: service)
-            } else if service.uuid == GATT.deviceInfoService {
+            if service.uuid == GATT.coreService || service.uuid == GATT.deviceInfoService {
+                matched = true
                 connectedPeripheral?.discoverCharacteristics(nil, for: service)
             }
+        }
+        if !matched {
+            connectionPhase = ""
+            handleFailure("未发现 IQOS 服务。请确认设备型号受支持（ILUMA 系列）")
         }
     }
 
     func handleCharacteristics(_ characteristics: [CBCharacteristic], for service: CBService) {
+        let found = characteristics.map { $0.uuid.uuidString }.joined(separator: ", ")
+        addLog(.info, bytes: "", note: "特征值 [\(service.uuid.uuidString)]: \(found)")
         if service.uuid == GATT.coreService {
             for c in characteristics {
                 if c.uuid == GATT.scpControlCharacteristic {
                     scpCharacteristic = c
+                    connectionPhase = "订阅控制特征"
                     connectedPeripheral?.setNotifyValue(true, for: c)
                 } else if c.uuid == GATT.batteryCharacteristic {
                     batteryCharacteristic = c
@@ -278,7 +324,12 @@ extension BLEManager: CBCentralManagerDelegate {
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         Task { @MainActor in
             self.centralState = central.state
-            if central.state != .poweredOn {
+            if central.state == .poweredOn {
+                // 蓝牙就绪时自动开始扫描（onAppear 时状态通常还是 .unknown）
+                if !self.isScanning && self.connectedPeripheral == nil && self.discovered.isEmpty {
+                    self.startScan()
+                }
+            } else {
                 self.isScanning = false
             }
         }
@@ -310,12 +361,14 @@ extension BLEManager: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
+            self.clearConnectState()
             self.handleFailure("连接失败: \(error?.localizedDescription ?? "未知错误")")
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
+            self.clearConnectState()
             self.connectedPeripheral = nil
             self.scpCharacteristic = nil
             self.batteryCharacteristic = nil
