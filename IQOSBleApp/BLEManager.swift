@@ -17,6 +17,7 @@ final class BLEManager: NSObject, ObservableObject {
     @Published private(set) var rssi: Int = 0
     @Published var log: [LogEntry] = []
     @Published var lastError: String?
+    @Published var scpReady = false          // SCP 特征值订阅完成，可以发命令了
     @Published private(set) var connectingName: String?
     @Published private(set) var connectionPhase: String = ""
 
@@ -141,6 +142,7 @@ final class BLEManager: NSObject, ObservableObject {
         batteryPercent = nil
         deviceModel = .unknown
         deviceInfo = DeviceInfo()
+        scpReady = false
     }
 
     // MARK: - IO primitives
@@ -466,9 +468,14 @@ final class BLEPeripheralDelegate: NSObject, CBPeripheralDelegate {
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        if let error {
-            Task { @MainActor in
+        Task { @MainActor in
+            if let error {
                 self.owner?.handleFailure("订阅通知失败: \(error.localizedDescription)")
+                return
+            }
+            if characteristic.uuid == GATT.scpControlCharacteristic && characteristic.isNotifying {
+                self.owner?.scpReady = true
+                self.owner?.addLog(.info, bytes: "", note: "SCP 控制特征订阅成功，可开始读取")
             }
         }
     }
