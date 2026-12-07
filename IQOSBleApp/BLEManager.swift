@@ -43,12 +43,20 @@ final class BLEManager: NSObject, ObservableObject {
     private var scpCharacteristic: CBCharacteristic?
     private var batteryCharacteristic: CBCharacteristic?
     private var peripheralDelegate: BLEPeripheralDelegate?
-    private var responseContinuation: CheckedContinuation<Data, Error>?
-    private var responseTimeoutTask: Task<Void, Never>?
+    /// 一次待应答的请求：按「基码 + 类型」匹配响应，而不是"收到任何通知就算"。
+    private struct Pending {
+        let base: UInt8?
+        let type: UInt8?
+        let continuation: CheckedContinuation<Data, Error>
+        var frames: [Data] = []
+        var graceTask: Task<Void, Never>?
+    }
+
+    private var pending: Pending?
+    private var hardTimeoutTask: Task<Void, Never>?
     // 串行命令通道：awaitingResponse 表示通道被占用；后来的 request 排队而不是报 busy。
     private var awaitingResponse = false
     private var slotWaiters: [CheckedContinuation<Void, Error>] = []
-    private var collectedFrames: [Data] = []
     private var connectTimeoutTask: Task<Void, Never>?
     private var pendingPeripheral: CBPeripheral?
     private var advertisedNames: [UUID: String] = [:]
@@ -132,13 +140,10 @@ final class BLEManager: NSObject, ObservableObject {
     }
 
     func disconnect() {
-        responseContinuation?.resume(throwing: BLEError.disconnected)
-        responseContinuation = nil
+        failPending(BLEError.disconnected)
         for waiter in slotWaiters { waiter.resume(throwing: BLEError.disconnected) }
         slotWaiters = []
         awaitingResponse = false
-        responseTimeoutTask?.cancel()
-        responseTimeoutTask = nil
         if let p = connectedPeripheral { central.cancelPeripheralConnection(p) }
         clearConnectState()
         connectedPeripheral = nil
@@ -173,7 +178,7 @@ final class BLEManager: NSObject, ObservableObject {
         }
     }
 
-    /// Write a command and wait for the next SCP notification frame.
+    /// 发一条命令并等待匹配的响应帧。
     func request(_ command: [UInt8], note: String = "") async throws -> Data {
         guard let peripheral = connectedPeripheral, let scp = scpCharacteristic else {
             throw BLEError.notConnected
@@ -184,19 +189,84 @@ final class BLEManager: NSObject, ObservableObject {
         let data = Data(command)
         addLog(.tx, bytes: data.hexString, note: note)
 
-        return try await withCheckedThrowingContinuation { continuation in
-            responseContinuation = continuation
-            collectedFrames = []
+        let key = ResponseKey.forCommand(command)
+        if let key = key {
+            addLog(.info, bytes: "", note: String(
+                format: "期望响应 base 0x%02X type 0x%02X", Int(key.base), Int(key.type)
+            ))
+        }
 
-            responseTimeoutTask?.cancel()
-            responseTimeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 1_500_000_000) // 1.5s（设备实测 75ms 应答）
-                guard let self else { return }
-                await self.timeoutResponse()
+        return try await withCheckedThrowingContinuation { continuation in
+            pending = Pending(base: key?.base, type: key?.type, continuation: continuation)
+
+            hardTimeoutTask?.cancel()
+            hardTimeoutTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                self?.finishPendingTimeout()
             }
 
             peripheral.writeValue(data, for: scp, type: .withResponse)
         }
+    }
+
+    // MARK: - 响应收敛
+
+    private func finishPending(returning data: Data) {
+        guard let p = pending else { return }
+        pending = nil
+        hardTimeoutTask?.cancel()
+        hardTimeoutTask = nil
+        p.graceTask?.cancel()
+        p.continuation.resume(returning: data)
+    }
+
+    private func failPending(_ error: Error) {
+        guard let p = pending else { return }
+        pending = nil
+        hardTimeoutTask?.cancel()
+        hardTimeoutTask = nil
+        p.graceTask?.cancel()
+        p.continuation.resume(throwing: error)
+    }
+
+    /// 只匹配到基码、类型不一致时，给 300ms 等更精确的那一帧；等不到就用它。
+    private func scheduleGrace() {
+        guard let p = pending, p.graceTask == nil else { return }
+        pending?.graceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            self?.resolveGrace()
+        }
+    }
+
+    private func resolveGrace() {
+        guard let p = pending else { return }
+        var chosen: Data?
+        if let base = p.base {
+            chosen = p.frames.first { data in SCPFrame(data)?.base == base }
+        } else {
+            chosen = p.frames.first
+        }
+        guard let chosen = chosen else { return } // 交给硬超时处理
+        addLog(.info, bytes: chosen.hexString, note: "按基码兜底交付")
+        finishPending(returning: chosen)
+    }
+
+    private func finishPendingTimeout() {
+        guard let p = pending else { return }
+        // 收到过帧但一条都没匹配上：兜底交付最后一帧，避免整页显示 "--"
+        if let last = p.frames.last {
+            pending = nil
+            hardTimeoutTask = nil
+            p.graceTask?.cancel()
+            let summary = SCPFrame(last)?.summary ?? "非标准帧"
+            addLog(.info, bytes: last.hexString, note: "超时兜底交付最后一帧（\(summary)）")
+            p.continuation.resume(returning: last)
+            return
+        }
+        pending = nil
+        hardTimeoutTask = nil
+        addLog(.error, bytes: "", note: "等待响应超时（1.8s 内未收到 SCP 通知）")
+        p.continuation.resume(throwing: BLEError.timeout)
     }
 
     /// Write a command without waiting for a response frame.
@@ -283,38 +353,60 @@ final class BLEManager: NSObject, ObservableObject {
     }
 
     func handleValue(_ data: Data, from characteristic: CBCharacteristic) {
-        addLog(.rx, bytes: data.hexString, note: characteristic.uuid.uuidString)
-
-        if characteristic.uuid == GATT.batteryCharacteristic, data.count >= 3 {
-            batteryPercent = Int(data[2])
+        if characteristic.uuid == GATT.batteryCharacteristic {
+            addLog(.rx, bytes: data.hexString, note: "电量特征")
+            if data.count >= 3 { batteryPercent = Int(data[2]) }
             return
         }
 
         // Device info characteristics identified by short UUID prefix
         let uuidString = characteristic.uuid.uuidString.uppercased()
-        if let text = String(data: data, encoding: .utf8) {
+        if characteristic.uuid != GATT.scpControlCharacteristic,
+           let text = String(data: data, encoding: .utf8) {
             if uuidString.hasPrefix("2A24") { deviceInfo.modelNumber = text }
             else if uuidString.hasPrefix("2A25") { deviceInfo.serialNumber = text }
             else if uuidString.hasPrefix("2A28") { deviceInfo.softwareRevision = text }
             else if uuidString.hasPrefix("2A29") { deviceInfo.manufacturer = text }
         }
 
-        if characteristic.uuid == GATT.scpControlCharacteristic {
-            // 真机固件（IQOS 4.1M / v145.6.0）的响应帧头与旧版 Rust 常量不同：
-            // 实际观测到 [0x90,0x0A] / [0xB0,0x04]，而非 [0x90,0x22] / [0x80,0x02]。
-            // 因此不再按帧头过滤：设备对每个请求只回一帧（实测 ~75ms），
-            // 收到第一帧即视为响应，交由解析器按结构宽松识别。
-            guard let continuation = responseContinuation else {
-                addLog(.rx, bytes: data.hexString, note: "未请求的 SCP 通知（已忽略）")
-                return
-            }
-            responseContinuation = nil
-            collectedFrames.append(data)
-            responseTimeoutTask?.cancel()
-            responseTimeoutTask = nil
-            addLog(.rx, bytes: data.hexString, note: "响应帧")
-            continuation.resume(returning: data)
+        guard characteristic.uuid == GATT.scpControlCharacteristic else {
+            addLog(.rx, bytes: data.hexString, note: characteristic.uuid.uuidString)
+            return
         }
+
+        // SCP 帧：[00][地址][命令][类型][载荷][CRC8]，先校验再匹配。
+        guard let frame = SCPFrame(data) else {
+            addLog(.error, bytes: data.hexString, note: "SCP 帧 CRC 校验失败，已丢弃")
+            return
+        }
+
+        guard var p = pending else {
+            addLog(.rx, bytes: frame.hex, note: "设备主动通知（\(frame.summary)）")
+            return
+        }
+
+        p.frames.append(data)
+        pending = p
+
+        let baseOK = p.base == nil || frame.base == p.base
+        let typeOK = p.type == nil || frame.type == p.type
+
+        if baseOK && typeOK {
+            addLog(.rx, bytes: frame.hex, note: "响应匹配（\(frame.summary)）")
+            finishPending(returning: data)
+            return
+        }
+
+        if baseOK {
+            addLog(.rx, bytes: frame.hex, note: String(
+                format: "响应候选：基码一致，类型 0x%02X ≠ 预期 0x%02X，稍候确认",
+                Int(frame.type), Int(p.type ?? 0)
+            ))
+            scheduleGrace()
+            return
+        }
+
+        addLog(.rx, bytes: frame.hex, note: "与本次请求无关（\(frame.summary)）")
     }
 
     func handleRSSI(_ value: NSNumber) {
@@ -324,13 +416,6 @@ final class BLEManager: NSObject, ObservableObject {
     func handleFailure(_ message: String) {
         lastError = message
         addLog(.error, bytes: "", note: message)
-    }
-
-    private func timeoutResponse() {
-        guard let continuation = responseContinuation else { return }
-        responseContinuation = nil
-        addLog(.error, bytes: "", note: "等待响应超时（1.5s 内未收到 SCP 通知）")
-        continuation.resume(throwing: BLEError.timeout)
     }
 
     func addLog(_ direction: LogEntry.Direction, bytes: String, note: String) {
@@ -419,11 +504,13 @@ extension BLEManager: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
             let wasPending = self.pendingPeripheral?.identifier == peripheral.identifier
+            self.failPending(BLEError.disconnected)
             self.clearConnectState()
             self.connectedPeripheral = nil
             self.scpCharacteristic = nil
             self.batteryCharacteristic = nil
             self.batteryPercent = nil
+            self.scpReady = false
             let detail = self.bleErrorDetail(error)
             self.addLog(.info, bytes: "", note: "设备已断开 \(detail)")
             if wasPending {
