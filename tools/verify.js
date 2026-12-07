@@ -46,7 +46,7 @@ imgs.forEach(function (f) {
 
 /* 4. every screen the router can reach must exist in the HTML */
 const html = read('index.html');
-const screens = ['splash', 'language', 'age', 'welcome', 'login', 'home', 'device', 'usage', 'more'];
+const screens = ['splash', 'language', 'age', 'welcome', 'home', 'device', 'usage', 'more'];
 screens.forEach(function (s) {
   check('screen #s-' + s, html.indexOf('id="s-' + s + '"') >= 0);
 });
@@ -76,14 +76,18 @@ const js = read('app.js');
 const tabCount = (js.match(/id:\s*'(home|device|usage|more)'/g) || []).length;
 check('four bottom tabs wired', tabCount === 4, tabCount + ' found');
 check('router targets real ids', js.indexOf("$('s-' + id)") >= 0);
-check('login gate present', js.indexOf('authed') >= 0);
+/* no account layer: the app opens straight into the tab shell */
+check('no login gate', js.indexOf('authed') < 0 && js.indexOf("show('login')") < 0);
+check('login screen removed', html.indexOf('id="s-login"') < 0);
+check('welcome lands on home', html.indexOf('data-go="home"') >= 0);
+check('no credential inputs', html.indexOf('type="password"') < 0 && html.indexOf('id="email"') < 0);
 
 /* 8. the interface ships in Simplified Chinese */
 check('html lang is zh-CN', html.indexOf('lang="zh-CN"') >= 0);
-[['登录引导语', '登录以享受最佳 IQOS 体验'],
+[['欢迎页按钮', '开始使用'],
  ['首页本周标签', '本周'],
  ['平均使用量', '平均使用量'],
- ['退出登录', '退出登录'],
+ ['设备序列号', '序列号'],
  ['语言选择', '选择你的语言']].forEach(function (pair) {
   const flat = html.replace(/\s+/g, ' ');
   check('copy ' + pair[0], flat.indexOf(pair[1]) >= 0);

@@ -14,7 +14,6 @@
   var TAB_SCREENS = ['home', 'device', 'usage', 'more'];
   var stack = [];
   var current = null;
-  var authed = false;
 
   if (location.search.indexOf('phone') >= 0) {
     document.documentElement.classList.add('phone');
@@ -61,10 +60,6 @@
 
   function go(id, push) {
     try { history.replaceState(null, '', '#' + id); } catch (e) {}
-    if (!authed && ['home', 'device', 'usage', 'more'].indexOf(id) >= 0) {
-      show('login');
-      return;
-    }
     show(id, push);
   }
 
@@ -79,7 +74,6 @@
 
     var hash = (location.hash || '').replace('#', '');
     if (hash && $('s-' + hash)) {
-      authed = TAB_SCREENS.indexOf(hash) >= 0;
       show(hash, false);
     } else {
       show('splash', false);
@@ -106,26 +100,6 @@
     });
     $('birthYear').addEventListener('input', function () {
       this.value = this.value.replace(/\D/g, '');
-    });
-
-    /* login */
-    $('loginBtn').addEventListener('click', function () {
-      var e = $('email').value.trim();
-      var p = $('password').value;
-      var ok = /.+@.+\..+/.test(e) && p.length >= 4;
-      $('loginErr').classList.toggle('on', !ok);
-      if (!ok) return;
-      authed = true;
-      stack = [];
-      show('home', false);
-    });
-    $('forgotBtn').addEventListener('click', function () {
-      alert('重置链接将发送至你的邮箱。');
-    });
-    $('logoutBtn').addEventListener('click', function () {
-      authed = false;
-      stack = [];
-      show('login', false);
     });
 
     /* hero carousel dots */
