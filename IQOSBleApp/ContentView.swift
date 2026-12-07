@@ -381,7 +381,8 @@ struct DataTab: View {
             }
         }
         .task {
-            // 等 SCP 特征值订阅完成再读，否则第一批命令会失败被吞
+            // TabView 切换会重复触发 .task；已有数据时不再自动刷新，避免并发与重复请求
+            guard firmware == "--", productNumber == "--" else { return }
             for _ in 0..<50 {
                 if ble.scpReady { break }
                 try? await Task.sleep(nanoseconds: 100_000_000) // 0.1s
@@ -403,6 +404,7 @@ struct DataTab: View {
     }
 
     private func refresh() async {
+        if refreshing { return }
         refreshing = true
         defer { refreshing = false }
         rawFrames = []
