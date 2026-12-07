@@ -179,17 +179,23 @@ final class BLEManager: NSObject, ObservableObject {
     }
 
     /// 发一条命令并等待匹配的响应帧。
-    func request(_ command: [UInt8], note: String = "") async throws -> Data {
+    func request(_ command: [UInt8], note: String = "", timeout: Double = 1.8) async throws -> Data {
         guard let peripheral = connectedPeripheral, let scp = scpCharacteristic else {
             throw BLEError.notConnected
         }
         try await acquireSlot()
         defer { releaseSlot() }
 
-        let data = Data(command)
+        let normalized = SCPFrame.normalize(command)
+        let data = Data(normalized)
         addLog(.tx, bytes: data.hexString, note: note)
+        if normalized != command {
+            let old = command.last.map { String(format: "%02X", Int($0)) } ?? "--"
+            let new = normalized.last.map { String(format: "%02X", Int($0)) } ?? "--"
+            addLog(.info, bytes: "", note: "命令尾校验字节有误，已修正 \(old) → \(new)")
+        }
 
-        let key = ResponseKey.forCommand(command)
+        let key = ResponseKey.forCommand(normalized)
         if let key = key {
             addLog(.info, bytes: "", note: String(
                 format: "期望响应 base 0x%02X type 0x%02X", Int(key.base), Int(key.type)
@@ -201,7 +207,7 @@ final class BLEManager: NSObject, ObservableObject {
 
             hardTimeoutTask?.cancel()
             hardTimeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
                 self?.finishPendingTimeout()
             }
 
@@ -274,7 +280,7 @@ final class BLEManager: NSObject, ObservableObject {
         guard let peripheral = connectedPeripheral, let scp = scpCharacteristic else {
             throw BLEError.notConnected
         }
-        let data = Data(command)
+        let data = Data(SCPFrame.normalize(command))
         addLog(.tx, bytes: data.hexString, note: note)
         peripheral.writeValue(data, for: scp, type: .withResponse)
         try await Task.sleep(nanoseconds: 80_000_000) // 80ms spacing between commands
