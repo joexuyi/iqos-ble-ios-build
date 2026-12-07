@@ -45,9 +45,11 @@ final class BLEManager: NSObject, ObservableObject {
     private var responseContinuation: CheckedContinuation<Data, Error>?
     private var responseTimeoutTask: Task<Void, Never>?
     private var awaitingResponse = false
+    private var expectedPattern: [UInt8]?
     private let responseLock = NSLock()
     private var connectTimeoutTask: Task<Void, Never>?
     private var pendingPeripheral: CBPeripheral?
+    private var advertisedNames: [UUID: String] = [:]
 
     nonisolated override init() {
         super.init()
@@ -159,10 +161,11 @@ final class BLEManager: NSObject, ObservableObject {
             }
             awaitingResponse = true
             responseContinuation = continuation
+            expectedPattern = ResponseFrame.pattern(for: command)
             responseLock.unlock()
 
             responseTimeoutTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 4_000_000_000) // 4s
+                try? await Task.sleep(nanoseconds: 6_000_000_000) // 6s
                 guard let self else { return }
                 await self.timeoutResponse()
             }
@@ -272,17 +275,25 @@ final class BLEManager: NSObject, ObservableObject {
         }
 
         if characteristic.uuid == GATT.scpControlCharacteristic {
+            let bytes = [UInt8](data)
             responseLock.lock()
-            if awaitingResponse, let continuation = responseContinuation {
-                awaitingResponse = false
-                responseContinuation = nil
+            guard awaitingResponse, let continuation = responseContinuation else {
                 responseLock.unlock()
-                responseTimeoutTask?.cancel()
-                responseTimeoutTask = nil
-                continuation.resume(returning: data)
-            } else {
-                responseLock.unlock()
+                return
             }
+            // 跳过设备主动推送的无关帧（遥测、电量等），只接收匹配当前命令的响应
+            if let pattern = expectedPattern, !ResponseFrame.matches(bytes, pattern: pattern) {
+                responseLock.unlock()
+                addLog(.info, bytes: data.hexString, note: "跳过无关通知")
+                return
+            }
+            awaitingResponse = false
+            responseContinuation = nil
+            expectedPattern = nil
+            responseLock.unlock()
+            responseTimeoutTask?.cancel()
+            responseTimeoutTask = nil
+            continuation.resume(returning: data)
         }
     }
 
@@ -300,9 +311,10 @@ final class BLEManager: NSObject, ObservableObject {
         if awaitingResponse, let continuation = responseContinuation {
             awaitingResponse = false
             responseContinuation = nil
+            expectedPattern = nil
             responseLock.unlock()
             continuation.resume(throwing: BLEError.timeout)
-            addLog(.error, bytes: "", note: "等待响应超时")
+            addLog(.error, bytes: "", note: "等待响应超时（未收到匹配的帧头）")
         } else {
             responseLock.unlock()
         }
@@ -359,9 +371,11 @@ extension BLEManager: CBCentralManagerDelegate {
         advertisementData: [String: Any],
         rssi RSSI: NSNumber
     ) {
-        let name = peripheral.name ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String)
+        let advName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        let name = advName ?? peripheral.name
         guard let name, name.uppercased().contains("IQOS") else { return }
         Task { @MainActor in
+            self.advertisedNames[peripheral.identifier] = name
             if !self.discovered.contains(where: { $0.identifier == peripheral.identifier }) {
                 self.discovered.append(peripheral)
             }
@@ -370,7 +384,10 @@ extension BLEManager: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         Task { @MainActor in
-            self.deviceModel = DeviceModel.from(localName: peripheral.name)
+            // 优先用扫描时的广播名：iOS 连接后 peripheral.name 可能变成简名
+            let name = self.advertisedNames[peripheral.identifier] ?? peripheral.name
+            self.deviceModel = DeviceModel.from(localName: name)
+            self.addLog(.info, bytes: "", note: "识别名称: \(name ?? "无") → \(self.deviceModel.rawValue)")
             self.handleConnected(peripheral)
             self.addLog(.info, bytes: "", note: "已连接，机型: \(self.deviceModel.rawValue)")
             peripheral.readRSSI()
