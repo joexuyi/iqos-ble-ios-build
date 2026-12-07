@@ -43,31 +43,50 @@ struct ScanView: View {
     @ObservedObject var ble: BLEManager
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
-
+        VStack(spacing: 20) {
             Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: 64))
+                .font(.system(size: 56))
                 .foregroundStyle(.tint)
 
-            Text(ble.centralState == .poweredOn ? "扫描 IQOS 设备" : "蓝牙不可用")
+            Text(ble.centralState == .poweredOn ? "扫描 IQOS 设备" : "蓝牙状态: \(ble.centralState.rawValue)")
                 .font(.title2.bold())
 
             if ble.centralState != .poweredOn {
-                Text("请在设置中开启蓝牙，并允许本 App 使用蓝牙权限")
+                Text("请在设置中开启蓝牙，并确认已允许本 App 使用蓝牙权限（设置 → 隐私与安全性 → 蓝牙）")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
             } else {
-                if ble.isScanning {
-                    ProgressView().scaleEffect(1.2)
+                // 连接进度提示：点击设备后立刻可见
+                if let name = ble.connectingName {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在连接 \(name)")
+                            .font(.subheadline.bold())
+                        Text(ble.connectionPhase)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal)
+                } else {
+                    if ble.isScanning {
+                        ProgressView().scaleEffect(1.1)
+                        Text("正在搜索附近设备…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 if ble.discovered.isEmpty && ble.isScanning {
-                    Text("正在搜索附近设备…")
-                        .font(.subheadline)
+                    Text("请按住 IQOS 设备按键使其进入配对模式")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
                 }
 
                 if !ble.discovered.isEmpty {
@@ -87,25 +106,46 @@ struct ScanView: View {
                                 Image(systemName: "chevron.right")
                                     .foregroundStyle(.secondary)
                             }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .disabled(ble.connectingName != nil)
                     }
                     .listStyle(.insetGrouped)
-                    .frame(maxHeight: 320)
+                    .frame(maxHeight: 260)
+                }
+
+                // 实时诊断日志，方便定位卡在哪一步
+                if !ble.log.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 3) {
+                            ForEach(ble.log.suffix(8)) { entry in
+                                Text(entry.bytes.isEmpty ? entry.note : "\(entry.note) \(entry.bytes)")
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 120)
+                    .padding(8)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.horizontal)
                 }
 
                 Button {
                     if ble.isScanning { ble.stopScan() } else { ble.startScan() }
                 } label: {
-                    Text(ble.isScanning ? "停止扫描" : "开始扫描")
+                    Text(ble.isScanning ? "停止扫描" : "重新扫描")
                         .frame(maxWidth: 220)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .onAppear { if ble.centralState == .poweredOn { ble.startScan() } }
+        .onAppear { if ble.centralState == .poweredOn && !ble.isScanning { ble.startScan() } }
     }
 }
 
