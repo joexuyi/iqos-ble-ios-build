@@ -1,0 +1,109 @@
+name: Build GBoy iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout build recipe (this repo)
+        uses: actions/checkout@v4
+        with:
+          path: recipe
+
+      - name: Fetch upstream emulator source (MiniRetro / mGBA core)
+        run: |
+          git clone --depth 1 https://github.com/xvzxv/MiniRetro.git source
+          cd source
+          echo "upstream commit: $(git rev-parse HEAD)"
+
+      - name: Install build tools
+        run: brew install xcodegen cmake rgbds
+
+      # ---- Rebrand to GBoy ----
+      - name: Rebrand bundle id, display name, product name
+        run: |
+          cd source
+          # project.yml: 目标名 / bundle id / 显示名
+          sed -i '' 's/name: MiniRetro/name: GBoy/g' project.yml
+          sed -i '' 's/MiniRetro:/GBoy:/g' project.yml
+          sed -i '' 's/com.miniretro.app/com.gboy.ios/g' project.yml
+          sed -i '' 's/PRODUCT_NAME: MiniRetro/PRODUCT_NAME: GBoy/g' project.yml
+          sed -i '' 's/MiniRetro-Swift.h/GBoy-Swift.h/g' project.yml
+          sed -i '' 's/- target: MiniRetro$/- target: GBoy/g' project.yml
+          sed -i '' 's/com.miniretro.app.tests/com.gboy.ios.tests/g' project.yml
+          # Info.plist 显示名
+          sed -i '' 's/小霸王模拟器/GBoy/g' App/Info.plist
+          # 桥接头文件名
+          mv App/MiniRetro-Bridging-Header.h App/GBoy-Bridging-Header.h 2>/dev/null || true
+          sed -i '' 's/MiniRetro-Bridging-Header.h/GBoy-Bridging-Header.h/g' project.yml
+          # build/package 脚本里的 app 名与产物名
+          sed -i '' 's/MiniRetro/GBoy/g' Tools/build.sh
+          sed -i '' 's/MiniRetro/GBoy/g' Tools/package_ipa.sh
+          echo "--- rebrand check ---"
+          grep -nE 'GBoy|com.gboy' project.yml App/Info.plist | head -20
+
+      # ---- Drop other cores: keep GBA (mGBA) only ----
+      - name: Keep only mGBA core (GBA) to reduce build time & size
+        run: |
+          cd source
+          # project.yml: 删掉 sameboy / fceumm / fbneo 三个 framework 依赖
+          python3 - <<'PY'
+          import re, pathlib
+          p = pathlib.Path('project.yml')
+          s = p.read_text()
+          for core in ['sameboy', 'fceumm', 'fbneo']:
+              s = re.sub(r'\n\s*- framework: Cores/artifacts/%s-core\.xcframework\n\s*embed: true\n\s*codeSignOnCopy: false' % core, '', s)
+          p.write_text(s)
+          print('remaining frameworks:', re.findall(r'framework: (\S+)', s))
+          PY
+          # package_ipa.sh: 只校验 mgba
+          sed -i '' 's/for core in mgba_core sameboy_core fceumm_core/for core in mgba_core/' Tools/package_ipa.sh
+          # 只编译 mGBA 核心（其余跳过）
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('Cores/build_cores.sh')
+          s = p.read_text()
+          s = s.replace('TARGETS=(mgba sameboy fceumm fbneo)', 'TARGETS=(mgba)')
+          p.write_text(s)
+          print('build_cores TARGETS ->', [l for l in s.splitlines() if 'TARGETS=(' in l])
+          PY
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build cores + app (unsigned)
+        working-directory: source
+        run: ./Tools/build.sh
+
+      - name: Locate & rename IPA
+        run: |
+          IPA=$(find source/build -maxdepth 1 -name "*.ipa" | head -1)
+          [ -n "$IPA" ] || { echo "no ipa found"; find source/build -name "*.app" -maxdepth 6; exit 1; }
+          cp "$IPA" GBoy-iOS-unsigned.ipa
+          ls -lh GBoy-iOS-unsigned.ipa
+          shasum -a 256 GBoy-iOS-unsigned.ipa
+
+      - name: Publish IPA as Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ipa-latest
+          name: GBoy iOS (unsigned IPA, GBA / mGBA core)
+          body: |
+            GBoy — GBA emulator for iOS, rebuilt from open-source mGBA core (the same emulator family GBoy is based on).
+
+            Unsigned IPA. Sideload with Sideloadly / AltStore / 爱思助手 using your own Apple ID.
+            Free Apple ID signing expires after 7 days — just re-sign then.
+
+            Import your own GBA ROM (e.g. 光明之魂2 / AU2J) after install via the + button or Files app.
+            No ROM is bundled.
+          files: GBoy-iOS-unsigned.ipa
+          fail_on_unmatched_files: true
