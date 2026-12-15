@@ -82,6 +82,8 @@ jobs:
 
       - name: Build cores + app (unsigned)
         working-directory: source
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: ./Tools/build.sh
 
       - name: Locate & rename IPA
