@@ -77,6 +77,9 @@ jobs:
           print('build_cores TARGETS ->', [l for l in s.splitlines() if 'TARGETS=(' in l])
           PY
 
+      - name: Remove upstream Xcode project (xcodegen will regenerate as GBoy)
+        run: rm -rf source/MiniRetro.xcodeproj
+
       - name: Show Xcode version
         run: xcodebuild -version
 
